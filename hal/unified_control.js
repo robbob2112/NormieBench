@@ -21,6 +21,8 @@ const model = by("model");
 const form = by("create");
 const knobs = ["threads","batch","microbatch","flash","kv","sycl_graph","sycl_xmx"];
 const pci = {"b65":"0000:04:00.0", "b65-1":"0000:09:00.0"};
+const gpuAddress = value => pci[value] || (value?.startsWith("normie-pci:") ? value.slice(11) : null);
+const gpuOption = address => Object.keys(pci).find(key=>pci[key]===address) || "normie-pci:"+address;
 const extra = by("normie-extra");
 const hiddenFields = ["duration","minutes","parallel","placement","schedule","cooldown","rearPercent"];
 let catalog = null;
@@ -63,7 +65,8 @@ function preferences() {
 }
 function selection() {
   const value = gpu.value;
-  const selected = value==="both"||value==="compare" ? Object.values(pci) : (pci[value] ? [pci[value]] : []);
+  const address=gpuAddress(value);
+  const selected = value==="both"||value==="compare" ? Object.values(pci) : (address ? [address] : []);
   return {
     model:model.value, backend:backend.value, gpus:selected, compare:value==="compare",
     split:value==="both"?by("normie-split").value.trim():"",
@@ -102,6 +105,7 @@ function sharedChoices() {
   if (advanced) advanced.hidden=special;
   if (!special) {
     for (const option of Array.from(model.options)) if (option.dataset.normieOnly) option.remove();
+    for (const option of Array.from(gpu.options)) if (option.dataset.normieOnly) option.remove();
     for (const option of gpu.options) option.disabled=false;
     for (const option of backend.options) option.disabled=option.value==="cpu";
     for (const row of model.options) row.disabled=false;
@@ -112,10 +116,20 @@ function sharedChoices() {
   }
   gpu.disabled=false;backend.disabled=false;suite.disabled=false;
   const discovered = new Map((catalog?.gpus ?? []).map(device=>[device.id,device]));
+  for (const device of discovered.values()) {
+    const value=gpuOption(device.id);
+    if(normie && !Array.from(gpu.options).some(option=>option.value===value) &&
+       Object.keys(device.engine_ids||{}).length) {
+      const option=new Option(device.display_name||device.model,value);
+      option.dataset.normieOnly="true";
+      gpu.add(option);
+    }
+  }
   const listed = Array.from(gpu.options);
   for (const option of listed) {
-    const device=discovered.get(pci[option.value]);
-    if (pci[option.value]) {
+    const address=gpuAddress(option.value);
+    const device=discovered.get(address);
+    if (address) {
       option.disabled=!device || !Object.keys(device.engine_ids||{}).length;
       if (device) option.text=[device.display_name||device.model,device.id].join(" · ");
     } else if (option.value==="cpu") option.disabled=!normie;
@@ -123,7 +137,7 @@ function sharedChoices() {
   }
   if (!gpu.value || gpu.selectedOptions[0]?.disabled) gpu.value=listed.find(option=>!option.disabled)?.value||"";
   for (const option of backend.options) {
-    const addresses = gpu.value==="both"||gpu.value==="compare" ? Object.values(pci) : [pci[gpu.value]];
+    const addresses = gpu.value==="both"||gpu.value==="compare" ? Object.values(pci) : [gpuAddress(gpu.value)];
     option.disabled=option.value==="littlebit" || (gpu.value==="cpu" ? option.value!=="cpu" :
       !((catalog?.backends ?? ["sycl"]).includes(option.value) && addresses.every(address =>
         !!discovered.get(address)?.engine_ids?.[option.value])));
@@ -197,7 +211,7 @@ by("normie-json").onchange=async()=>{
     const devices=plan.requested_devices;
     const ids=devices.map(device=>(catalog?.gpus||[]).find(item=>Object.values(item.engine_ids||{}).includes(device)||item.engine_id===device)?.id);
     if(devices.length && ids.some(id=>!id)) throw new Error("A GPU in that report is unavailable on HAL");
-    gpu.value=devices.length===2?"both":devices.length===0?"cpu":Object.keys(pci).find(key=>pci[key]===ids[0])||"";
+    gpu.value=devices.length===2?"both":devices.length===0?"cpu":gpuOption(ids[0]);
     backend.value=devices[0]?.startsWith("Vulkan")?"vulkan":devices.length?"sycl":"cpu";
     by("normie-split").value=typeof plan.split==="string"?plan.split:"";
     const args=Array.isArray(plan.measured_command)?plan.measured_command:[];

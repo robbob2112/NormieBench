@@ -111,7 +111,7 @@ def settings(data, available_models, available_gpus):
     cores = subprocess.check_output(["/usr/bin/lscpu", "-p=CORE,SOCKET"], text=True, timeout=3)
     count = len({line for line in cores.splitlines() if line and not line.startswith("#")})
     engine = VULKAN_ENGINE if backend == "vulkan" else ENGINE
-    libraries = () if backend == "vulkan" else LIBRARIES
+    libraries = (engine.parent,) if backend == "vulkan" else LIBRARIES
     return argparse.Namespace(engine=engine, model=model, gpu=[discovered[pci] for pci in selected],
                               split=data.get("split") or None, split_mode=data.get("split_mode", "layer"),
                               threads=count, flag=flags, library_dir=libraries)
