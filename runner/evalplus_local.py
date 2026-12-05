@@ -1,6 +1,7 @@
-"""Run the installed EvalPlus suites with a dedicated loopback llama.cpp server."""
+"""Generate coding benchmark answers on loopback and grade them locally."""
 import argparse
 from datetime import datetime, timezone
+from itertools import islice
 import json
 import os
 from pathlib import Path
@@ -16,6 +17,8 @@ import urllib.request
 SUITES = {
     "humaneval": ("HumanEval+", "v0.1.10", "HumanEvalPlus-v0.1.10.jsonl", 164),
     "mbpp": ("MBPP+", "v0.2.0", "MbppPlus-v0.2.0.jsonl", 378),
+    "bigcodebench": ("BigCodeBench Instruct", "v0.1.4", None, 1140),
+    "livecodebench": ("LiveCodeBench", "release_v6", None, 1055),
 }
 BASE = Path("/scratch/b65-model-testing/standardized")
 CACHE = Path("/home/codex/.cache/evalplus")
@@ -25,6 +28,44 @@ VENV = BASE / "evalplus"
 LIBRARIES = ("/opt/intel/oneapi/2026.1/lib", "/opt/intel/oneapi/dnnl/2026.0/lib",
              "/opt/hal-llama-v1.1.1.HCJwTtrT/local")
 HTTP = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+LIVE_FILES = tuple(f"test{number}.jsonl" for number in ("", 2, 3, 4, 5, 6))
+LIVE_DATA = BASE / "lcb-release-v6"
+LIVE_SOURCE = BASE / "livecodebench"
+BIGCODE_DATA = BASE / "bigcodebench-v0.1.4.jsonl"
+BIGCODE_IMAGE = ("docker.io/bigcodebench/bigcodebench-evaluate@"
+                 "sha256:1327bddf60be9bc241648c59e6060cac4ca50248a0588ab735cd0200b17cc8c2")
+
+
+def runnable_suites():
+    suites = [name for name, (_, _, file, _) in SUITES.items() if file and (CACHE / file).is_file()]
+    if (LIVE_DATA / "verified").is_file() and (LIVE_SOURCE / "lcb_runner/evaluation").is_dir():
+        suites.append("livecodebench")
+    if (BASE / "bigcodebench-local-verified").is_file() and BIGCODE_DATA.is_file():
+        suites.append("bigcodebench")
+    return suites
+
+
+def read_live_tasks(directory):
+    for name in LIVE_FILES:
+        with (directory / name).open(encoding="utf-8") as source:
+            for line in source:
+                yield json.loads(line)
+
+
+def live_prompts():
+    for task in read_live_tasks(LIVE_DATA):
+        starter = task["starter_code"]
+        instruction = "Use the given starter code.\n```python\n" + starter + "\n```" if starter else (
+            "Read from standard input and write to standard output.")
+        yield {"task_id":task["question_id"],
+               "prompt":task["question_content"]+"\n\n"+instruction+"\nReturn the answer in a Python code block."}
+
+
+def bigcode_prompts():
+    with BIGCODE_DATA.open(encoding="utf-8") as dataset:
+        for line in dataset:
+            task = json.loads(line)
+            yield {"task_id":task["task_id"], "prompt":task["instruct_prompt"]+"\nReturn Python code only."}
 
 
 def api(port, route, payload=None, timeout=4):
@@ -81,11 +122,14 @@ def generate(directory, tasks, config, selected):
                 for task in tasks:
                     response = api(port, "/v1/chat/completions", {
                         "model":"hal-evalplus", "temperature":config["temperature"],
-                        "seed":config["seed"], "max_tokens":1024, "stream":False, "cache_prompt":False,
-                        "messages":[{"role":"user", "content":"Complete this Python function. Return Python code only.\n\n"+task["prompt"]}],
+                        "seed":config["seed"], "max_tokens":config.get("max_tokens",1024),
+                        "stream":False, "cache_prompt":False,
+                        "messages":[{"role":"user", "content":task["prompt"] if "entry_point" not in task
+                                     else "Complete this Python function. Return Python code only.\n\n"+task["prompt"]}],
                     }, 180)
                     answer=response["choices"][0]["message"]["content"] or ""
-                    output.write(json.dumps({"task_id":task["task_id"],"solution":sanitize(answer,task["entry_point"])})+"\n")
+                    solution = sanitize(answer, task["entry_point"]) if "entry_point" in task else answer
+                    output.write(json.dumps({"task_id":task["task_id"],"solution":solution})+"\n")
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -97,24 +141,85 @@ def generate(directory, tasks, config, selected):
 
 
 def evaluate(directory, dataset, dataset_name):
-    cache=directory/"cache/evalplus"
-    cache.mkdir(parents=True)
-    shutil.copyfile(CACHE/dataset_name,cache/dataset_name)
     command=[
         "/usr/bin/bwrap","--unshare-all","--die-with-parent","--new-session","--cap-drop","ALL",
         "--clearenv","--setenv","HOME","/work","--setenv","XDG_CACHE_HOME","/work/cache",
         "--setenv","PATH","/usr/bin","--ro-bind","/usr","/usr",
         "--symlink","usr/lib64","/lib64","--symlink","usr/lib","/lib",
-        "--proc","/proc","--dev","/dev","--tmpfs","/tmp",
+        "--proc","/proc","--dev","/dev","--tmpfs","/dev/shm","--tmpfs","/tmp",
         "--ro-bind",str(VENV),"/evalplus","--bind",str(directory),"/work","--chdir","/work",
-        "/evalplus/bin/python","-m","evalplus.evaluate","--dataset",dataset,
-        "--samples","/work/samples.jsonl","--parallel","4"
     ]
+    if dataset == "livecodebench":
+        command += ["--ro-bind",str(LIVE_SOURCE),"/official","--ro-bind",str(LIVE_DATA),"/dataset",
+                    "--ro-bind",str(Path(__file__).resolve()),"/grader.py",
+                    "--setenv","PYTHONPATH","/official","/evalplus/bin/python","/grader.py","--grade-live"]
+    elif dataset == "bigcodebench":
+        shutil.copyfile(BIGCODE_DATA, directory/"dataset.jsonl")
+        shutil.copyfile(Path(__file__).resolve(), directory/"grader.py")
+        command = ["/usr/bin/podman","run","--rm","--pull=never","--network=none","--read-only",
+                   "--cap-drop=ALL","--security-opt=no-new-privileges","--userns=keep-id",
+                   "--pids-limit=128","--memory=8g","--cpus=4","--tmpfs=/tmp:rw,nodev,nosuid,size=1g",
+                   f"--volume={directory}:/work:Z","--workdir=/work","--env=HOME=/tmp",
+                   "--entrypoint=python3",BIGCODE_IMAGE,"/work/grader.py","--grade-bigcode"]
+    else:
+        cache=directory/"cache/evalplus"
+        cache.mkdir(parents=True)
+        shutil.copyfile(CACHE/dataset_name,cache/dataset_name)
+        command += ["/evalplus/bin/python","-m","evalplus.evaluate","--dataset",dataset,
+                    "--samples","/work/samples.jsonl","--parallel","4"]
     with (directory/"evaluation.log").open("w",encoding="utf-8") as log:
         subprocess.run(command,stdout=log,stderr=subprocess.STDOUT,timeout=3600,check=True)
+    if dataset in {"livecodebench", "bigcodebench"}:
+        return json.loads((directory/"graded-results.json").read_text(encoding="utf-8"))["passed"]
     result=json.loads((directory/"samples_eval_results.json").read_text(encoding="utf-8"))
     return sum(all(row[0].get(key)=="pass" for key in ("base_status","plus_status"))
                for row in result["eval"].values())
+
+
+def grade_live():
+    from lcb_runner.benchmarks.code_generation import CodeGenerationProblem
+    from lcb_runner.evaluation import codegen_metrics
+    from lcb_runner.lm_styles import LMStyle
+    from lcb_runner.utils.extraction_utils import extract_code
+
+    passed = 0
+    tasks = read_live_tasks(Path("/dataset"))
+    with Path("samples.jsonl").open(encoding="utf-8") as source:
+        while batch := [json.loads(line) for line in islice(source, 4)]:
+            samples, generations = [], []
+            for answer in batch:
+                task = next(tasks, None)
+                if not task or task["question_id"] != answer["task_id"]:
+                    raise ValueError("LiveCodeBench task and sample IDs differ")
+                samples.append(CodeGenerationProblem(**task).get_evaluation_sample())
+                generations.append([extract_code(answer["solution"], LMStyle.OpenAIChat)])
+            _, results, _ = codegen_metrics(samples, generations, k_list=[1], num_process_evaluate=4)
+            if len(results) != len(batch):
+                raise ValueError("LiveCodeBench grader returned an incomplete batch")
+            passed += sum(bool(row[0]) and all(value == 1 for value in row[0]) for row in results.values())
+    Path("graded-results.json").write_text(json.dumps({"passed":passed}), encoding="utf-8")
+
+
+def grade_bigcode():
+    from bigcodebench.eval import PASS, untrusted_check
+    from bigcodebench.sanitize import sanitize
+
+    samples = [json.loads(line) for line in Path("samples.jsonl").read_text(encoding="utf-8").splitlines()]
+    passed = 0
+    with Path("dataset.jsonl").open(encoding="utf-8") as dataset:
+        for answer in samples:
+            task = json.loads(next(dataset))
+            if answer["task_id"] != task["task_id"]:
+                raise ValueError("BigCodeBench task and sample IDs differ")
+            limits = (8 * 1024, 8 * 1024, 10)
+            reference = task["complete_prompt"] + "\n" + task["canonical_solution"]
+            status, _ = untrusted_check(reference, task["test"], task["entry_point"], *limits)
+            if status != PASS:
+                raise RuntimeError(f"BigCodeBench reference failed on {task['task_id']}")
+            source = sanitize(answer["solution"], task["entry_point"])
+            status, _ = untrusted_check(source, task["test"], task["entry_point"], *limits)
+            passed += status == PASS
+    Path("graded-results.json").write_text(json.dumps({"passed":passed}), encoding="utf-8")
 
 
 def main():
@@ -127,15 +232,20 @@ def main():
         args.plan.unlink()
     dataset=config["suite"]
     name,version,file,count=SUITES[dataset]
-    tasks=[json.loads(line) for line in (CACHE/file).read_text(encoding="utf-8").splitlines()]
-    if len(tasks)!=count:
-        raise SystemExit("Installed dataset count differs from the official suite")
     from normiebench import save
     started=datetime.now(timezone.utc).isoformat()
-    result={"runner":"HAL local EvalPlus","started_at":started,"status":"failed","suite":name,
+    result={"runner":"HAL local coding benchmark","started_at":started,"status":"failed","suite":name,
             "dataset_version":version,"model":config["model"],"settings":config["tuning"],
             "publication":"local-only","results":[]}
     try:
+        if dataset == "livecodebench":
+            tasks = list(live_prompts())
+        elif dataset == "bigcodebench":
+            tasks = list(bigcode_prompts())
+        else:
+            tasks = [json.loads(line) for line in (CACHE/file).read_text(encoding="utf-8").splitlines()]
+        if len(tasks)!=count or len({str(task["task_id"]) for task in tasks})!=count:
+            raise ValueError("Installed dataset count differs from the official suite")
         with tempfile.TemporaryDirectory(prefix="evalplus-",dir=REPORTS) as folder:
             for i,device in enumerate(config["devices"] or [None]):
                 run=Path(folder)/str(i)
@@ -143,7 +253,10 @@ def main():
                 selected=tasks[:1] if args.smoke else tasks
                 generate(run,selected,config,device)
                 if args.smoke:
-                    result["results"].append({"device":device,"generated":1,"smoke":True})
+                    smoke_result = {"device":device,"generated":1,"smoke":True}
+                    if dataset in {"livecodebench", "bigcodebench"}:
+                        smoke_result["grader_passed"] = evaluate(run,dataset,file)
+                    result["results"].append(smoke_result)
                 else:
                     passed=evaluate(run,dataset,file)
                     result["results"].append({"device":device,"tasks":count,"passed":passed,"pass_at_1":round(100*passed/count,2)})
@@ -157,4 +270,9 @@ def main():
 
 
 if __name__=="__main__":
-    raise SystemExit(main())
+    if sys.argv[1:] == ["--grade-live"]:
+        grade_live()
+    elif sys.argv[1:] == ["--grade-bigcode"]:
+        grade_bigcode()
+    else:
+        raise SystemExit(main())

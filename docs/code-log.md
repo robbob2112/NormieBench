@@ -7,3 +7,7 @@
 - Added the HAL suite panel, shared model and GPU inventory integration, authenticated report downloads, and a network-isolated launcher.
 - Published report files atomically, added Linux per-process DRM evidence to local reports where the driver supports it, and refreshed existing queue GPU labels from HAL's inventory as soon as the control page opens.
 - Exposed the existing HAL graph and XMX tuning controls for SYCL runs. The preview includes each explicitly selected engine environment variable.
+- Put NormieBench and the coding suites in Benchmark Control's shared suite selector using the installed model inventory and PCI-identified GPU selection.
+- Added local JSON import for compatible settings and a list of fields each suite skips. Report imports never run the workload automatically.
+- Added a Vulkan backend with an explicit device mapping. HAL built its engine from llama.cpp revision `31953bc` with RPC and curl disabled using the signed Oracle SPIR-V headers.
+- Added loopback-only model generation and isolated local graders for coding suites. Suite readiness depends on locally verified prerequisites.

@@ -156,12 +156,14 @@ def dispatch(data, controller):
         return {"gpus": current_gpus}
     available_models = models(controller)
     if operation == "normiebench-state":
+        import_path(ROOT / "runner")
+        import evalplus_local
         files = sorted((path.name for path in REPORTS.glob("normiebench-*.json") if REPORT.fullmatch(path.name)),
                        reverse=True)
         return {"models": sorted(available_models), "gpus": current_gpus,
                 "model_files": {name: path.resolve().name for name, path in available_models.items()},
                 "backends": ["sycl", "cpu", *(["vulkan"] if vulkan_devices() else [])],
-                "runnable_standard_suites": ["humaneval", "mbpp"] if EVALPLUS.is_file() else [],
+                "runnable_standard_suites": evalplus_local.runnable_suites() if EVALPLUS.is_file() else [],
                 "reports": files[:100], "active": active()}
     if operation in {"normiebench-standard-preview", "normiebench-standard-run"}:
         return standard_dispatch(data, available_models, current_gpus, controller)
@@ -218,20 +220,21 @@ def standard_dispatch(data, available_models, current_gpus, controller):
     import_path(ROOT / "runner")
     import evalplus_local
     suite = data.get("suite")
-    if suite not in evalplus_local.SUITES or not EVALPLUS.is_file():
+    if suite not in evalplus_local.runnable_suites() or not EVALPLUS.is_file():
         raise ValueError("No verified local evaluator is installed for this suite")
     if data.get("backend") not in {"sycl", "cpu"} or data.get("flags") or data.get("split"):
-        raise ValueError("EvalPlus supports CPU or SYCL with the structured controls")
+        raise ValueError("Coding suites support CPU or SYCL with the structured controls")
     selected = settings(data, available_models, current_gpus)
     if len(selected.gpu) == 2 and not data.get("compare"):
-        raise ValueError("Use separate GPU comparison for EvalPlus")
+        raise ValueError("Use separate GPU comparison for coding suites")
     tune = data.get("tuning", {})
     limits = {"threads": (1, 128), "batch": (1, 2048), "microbatch": (1, 1024),
-              "context": (2048, 32768), "temperature": (0, 1), "seed": (0, 2**31-1)}
+              "context": (2048, 32768), "temperature": (0, 1), "seed": (0, 2**31-1),
+              "max_tokens": (1, 16384)}
     defaults = {"threads": selected.threads, "batch": 512, "microbatch": 256,
-                "context": 8192, "temperature": 0, "seed": 42, "flash":"on", "kv":"f16"}
+                "context": 8192, "temperature": 0, "seed": 42, "max_tokens":1024, "flash":"on", "kv":"f16"}
     if not isinstance(tune, dict) or any(key not in defaults for key in tune):
-        raise ValueError("Unsupported EvalPlus tuning")
+        raise ValueError("Unsupported coding suite tuning")
     for key, value in tune.items():
         if key == "flash" and value not in ("on", "off"):
             raise ValueError("Flash Attention requires on or off")
@@ -243,6 +246,8 @@ def standard_dispatch(data, available_models, current_gpus, controller):
     tuning = defaults | tune
     if tuning["microbatch"] > tuning["batch"]:
         raise ValueError("Micro-batch cannot exceed batch")
+    if tuning["max_tokens"] >= tuning["context"]:
+        raise ValueError("Generation token limit must be smaller than the context")
     name, version, file, count = evalplus_local.SUITES[suite]
     config = dict(tuning, suite=suite, model=data["model"], model_path=str(selected.model.resolve()),
                   devices=selected.gpu, tuning=tuning, dataset=name, dataset_version=version,
@@ -266,4 +271,4 @@ def standard_dispatch(data, available_models, current_gpus, controller):
                 "--property=IPAddressAllow=localhost", "--property=RuntimeMaxSec=21600",
                 str(EVALPLUS), str(ROOT / "runner/evalplus_local.py"), "--plan", path],
                 stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
-    return {"message":"Started local EvalPlus. Model requests are restricted to loopback."}
+    return {"message":"Started the local coding benchmark. Model requests are restricted to loopback."}

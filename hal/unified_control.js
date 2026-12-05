@@ -20,7 +20,7 @@ const gpu = by("gpu");
 const model = by("model");
 const form = by("create");
 const knobs = ["threads","batch","microbatch","flash","kv","sycl_graph","sycl_xmx"];
-const evalKnobs = ["threads","batch","microbatch","flash","kv","context","temperature","seed"];
+const evalKnobs = ["threads","batch","microbatch","flash","kv","context","temperature","seed","max_tokens"];
 const pci = {"b65":"0000:04:00.0", "b65-1":"0000:09:00.0"};
 const gpuAddress = value => pci[value] || (value?.startsWith("normie-pci:") ? value.slice(11) : null);
 const gpuOption = address => Object.keys(pci).find(key=>pci[key]===address) || "normie-pci:"+address;
@@ -76,7 +76,7 @@ function selection() {
     split_mode:by("normie-mode").value, flags:preferences()
   };
   if (isEval()) {
-    const numeric = new Set(["threads","batch","microbatch","context","temperature","seed"]);
+    const numeric = new Set(["threads","batch","microbatch","context","temperature","seed","max_tokens"]);
     const pairs=evalKnobs.flatMap(key=>{
       const value=by("normie-knob-"+key).value;
       return value ? [[key,numeric.has(key)?Number(value):value]] : [];
@@ -132,8 +132,8 @@ function sharedChoices() {
   const discovered = new Map((catalog?.gpus ?? []).map(device=>[device.id,device]));
   for (const device of discovered.values()) {
     const value=gpuOption(device.id);
-    if(normie && !Array.from(gpu.options).some(option=>option.value===value) &&
-       Object.keys(device.engine_ids||{}).length) {
+    if((normie||evalRun) && !Array.from(gpu.options).some(option=>option.value===value) &&
+       (evalRun ? device.engine_ids?.sycl : Object.keys(device.engine_ids||{}).length)) {
       const option=new Option(device.display_name||device.model,value);
       option.dataset.normieOnly="true";
       gpu.add(option);
@@ -144,11 +144,12 @@ function sharedChoices() {
     const address=gpuAddress(option.value);
     const device=discovered.get(address);
     if (address) {
-      option.disabled=!device || !Object.keys(device.engine_ids||{}).length;
+      option.disabled=!device || (evalRun ? !device.engine_ids?.sycl : !Object.keys(device.engine_ids||{}).length);
       if (device) option.text=[device.display_name||device.model,device.id].join(" · ");
     } else if (option.value==="cpu") option.disabled=!normie&&!evalRun;
     else option.disabled=(evalRun&&option.value==="both")||
-      Object.values(pci).some(address=>!Object.keys(discovered.get(address)?.engine_ids||{}).length);
+      Object.values(pci).some(address=>evalRun ? !discovered.get(address)?.engine_ids?.sycl :
+        !Object.keys(discovered.get(address)?.engine_ids||{}).length);
   }
   if (!gpu.value || gpu.selectedOptions[0]?.disabled) gpu.value=listed.find(option=>!option.disabled)?.value||"";
   for (const option of backend.options) {
@@ -261,27 +262,35 @@ function genericImport(data) {
     });
     if(entries.length===2) {
       return addresses.every(address=>Object.values(pci).includes(address)) &&
-        new Set(addresses).size===2 && choose(gpu,"both");
+        new Set(addresses).size===2 && choose(gpu,isEval()?"compare":"both");
     }
     return addresses[0]?choose(gpu,gpuOption(addresses[0])):choose(gpu,entries[0]);
   });
   sharedChoices();
   apply("backend",value=>choose(backend,value));
+  sharedChoices();
   const isNormie=suite.value==="normiebench";
+  const coding=isEval();
   function tuning(key,value) {
     const target=by("normie-knob-"+key);
-    if(!isNormie) {
+    if(!isNormie&&!coding) {
       const legacy=by("tuning-"+key);
       return legacy ? choose(legacy,JSON.stringify(value)) : false;
     }
+    if(!(coding ? evalKnobs : knobs).includes(key)) return false;
     if(!target || target.disabled || !["string","number","boolean"].includes(typeof value))return false;
     const normalized=typeof value==="boolean"?(value?"on":"off"):String(value);
     if(target.tagName==="SELECT")return choose(target,normalized);
-    if(!/^[1-9][0-9]{0,4}$/.test(normalized)||Number(normalized)>65536)return false;
+    if(!/^\d+(?:\.\d+)?$/.test(normalized)||!Number.isFinite(Number(normalized)))return false;
+    const previous=target.value;
     target.value=normalized;
+    if(!target.value||!target.validity.valid) {
+      target.value=previous;
+      return false;
+    }
     return true;
   }
-  for(const key of [...knobs,"context","temperature","seed"]) apply(key,value=>tuning(key,value));
+  for(const key of [...knobs,"context","temperature","seed","max_tokens"]) apply(key,value=>tuning(key,value));
   apply("split_mode",value=>isNormie&&gpu.value==="both"&&choose(by("normie-mode"),value));
   apply("split",value=>{
     if(!isNormie||gpu.value!=="both")return false;

@@ -17,6 +17,7 @@
     <label>Context <input id="normie-knob-context" type="number" min="2048" max="32768" placeholder="8192"></label>
     <label>Temperature <input id="normie-knob-temperature" type="number" min="0" max="1" step="any" placeholder="0"></label>
     <label>Seed <input id="normie-knob-seed" type="number" min="0" max="2147483647" placeholder="42"></label>
+    <label>Generation token limit <span title="Maximum output tokens per coding task, including reasoning when the model produces it. Increase the context first if the prompt and response need more room.">ⓘ</span><input id="normie-knob-max_tokens" type="number" min="1" max="16384" placeholder="1024"></label>
   </div>
   <div id="normie-split-row" class="grid" hidden>
     <label>Split mode <select id="normie-mode"><option value="layer">Layer</option><option value="row">Row</option><option value="tensor">Tensor</option></select></label>
