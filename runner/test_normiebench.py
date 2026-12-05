@@ -1,0 +1,67 @@
+import argparse
+import io
+import pathlib
+import tempfile
+import unittest
+from contextlib import redirect_stdout, redirect_stderr
+from unittest.mock import patch
+
+import normiebench as runner
+import review_upload
+
+
+class BenchTests(unittest.TestCase):
+    def sample_rows(self):
+        data = []
+        for prompt, generated in runner.shapes():
+            value = (prompt / 100 + generated / 10) * 1e9
+            data.append({"n_prompt": prompt, "n_gen": generated,
+                         "samples_ns": [value] * 3, "n_gpu_layers": 0})
+        return data
+
+    def test_reference_score_and_shapes(self):
+        scores = runner.scores(self.sample_rows(), accelerated=False)
+        self.assertEqual(scores["score"], 1000)
+        self.assertEqual(scores["basket_seconds"], 143.36)
+        self.assertTrue(scores["stable"])
+        self.assertEqual(runner.measured_args(),
+                         "-p 2048 -n 128 -pg 512,256 -pg 2048,256 -pg 4096,256 -r 3".split())
+
+    def test_plan_no_process_or_network_and_guarded_flags(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            model = root / "model.gguf"
+            model.write_bytes(b"GGUFtest")
+            settings = argparse.Namespace(engine=pathlib.Path(__file__), model=model,
+                                          gpu=["Vulkan1", "Vulkan2"], split="1/2",
+                                          split_mode="layer", threads=4, flag=["-fa=on"])
+            with patch.object(runner.subprocess, "run", side_effect=AssertionError("started process")):
+                result = runner.plan(settings)
+            self.assertEqual(result["requested_devices"], ["Vulkan1", "Vulkan2"])
+            self.assertIn("Vulkan1/Vulkan2", result["measured_command"])
+            self.assertIn("1/2", result["measured_command"])
+            settings.flag = ["--rpc=remote"]
+            with self.assertRaises(ValueError):
+                runner.plan(settings)
+
+    def test_rejects_unverified_dual_use_and_bad_sample(self):
+        with self.assertRaises(ValueError):
+            runner.verify_devices([{"n_gpu_layers": 10, "devices": "Vulkan1"}],
+                                  ["Vulkan1", "Vulkan2"])
+        rows = self.sample_rows()
+        rows[0]["samples_ns"][0] = float("nan")
+        with self.assertRaises(ValueError):
+            runner.scores(rows, False)
+
+    def test_failures_never_export_raw_diagnostics(self):
+        failure = {"status": "failed", "runner": "NormieBench Python",
+                   "failure": {"stage": "benchmark", "type": "RuntimeError"},
+                   "local_error": "~/private", "local_engine_stderr": "token secret"}
+        self.assertEqual(review_upload.payload(failure), {
+            "type": "crash", "runner": "NormieBench Python",
+            "stage": "benchmark", "error_type": "RuntimeError"
+        })
+
+
+if __name__ == "__main__":
+    unittest.main()

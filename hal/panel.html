@@ -1,0 +1,26 @@
+<section id="normiebench" aria-labelledby="normiebench-title">
+<h2 id="normiebench-title">Benchmark suites</h2>
+<label>Suite <select id="nb-suite"><option value="queue">HAL benchmark queue</option>
+<option value="normiebench">NormieBench</option>
+<option value="standardized">Standardized Benchmarks</option></select></label>
+<p id="nb-standard" hidden><a href="http://10.10.0.202/standardized-benchmarks">Open Standardized Benchmarks</a></p>
+<div id="nb-controls" hidden>
+  <p>Results and failures stay on HAL. Preview the workload and command before starting.</p>
+  <label>Installed model <select id="nb-model"></select></label>
+  <label>GPUs <select id="nb-gpu" multiple size="3" aria-describedby="nb-gpu-help"></select></label>
+  <p id="nb-gpu-help">Select one or two supported GPUs. An empty selection runs on the CPU.</p>
+  <label>Split mode <select id="nb-mode"><option value="layer">Layer</option><option value="row">Row</option><option value="tensor">Tensor</option></select></label>
+  <label>Split weights <input id="nb-split" placeholder="1/1" autocomplete="off"></label>
+  <label>Engine flags <textarea id="nb-flags" rows="3" placeholder="-fa=on"></textarea></label>
+  <p>Enter one flag and value per line. Common controls include batch, micro-batch, flash attention, cache type, threads, and GPU layers.</p>
+  <button id="nb-preview" type="button">Preview workload</button>
+  <button id="nb-run" type="button" disabled>Approve plan and run locally</button>
+  <pre id="nb-plan" hidden></pre>
+  <p id="nb-status" role="status"></p>
+</div>
+<div id="nb-reports-panel" hidden>
+<h3>Saved NormieBench reports</h3>
+<ul id="nb-reports"></ul>
+<button id="nb-refresh" type="button">Refresh reports</button>
+</div>
+</section>

@@ -1,0 +1,295 @@
+"""Local NormieBench runner. Engine and GGUF assets must already be present."""
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+from statistics import median
+import subprocess
+import sys
+from datetime import datetime, timezone
+from uuid import uuid4
+
+PROFILE = json.loads((Path(__file__).parent / "profiles" / "universal-v7.json").read_text(encoding="utf-8"))
+TUNING = {
+    "-b": "batch", "-ub": "micro-batch", "-ctk": "key-cache-type",
+    "-ctv": "value-cache-type", "-fa": "flash-attention", "-t": "threads",
+    "-ngl": "gpu-layers", "-lm": "model-load-mode",
+}
+DEVICE = re.compile(r"(?:CUDA|Vulkan|ROCm|HIP|SYCL|Metal)[0-9]+", re.I)
+
+
+def digest(path):
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def shapes():
+    return [(item["prompt_tokens"], item["generated_tokens"])
+            for item in PROFILE["diagnostics"] + PROFILE["workloads"]]
+
+
+def measured_args():
+    args = []
+    for prompt, generated in shapes():
+        if not generated:
+            args.extend(("-p", str(prompt)))
+        elif not prompt:
+            args.extend(("-n", str(generated)))
+        else:
+            args.extend(("-pg", f"{prompt},{generated}"))
+    return [*args, "-r", str(PROFILE["repetitions"])]
+
+
+def samples_for(rows, expected, repetitions):
+    samples = {}
+    for row in rows:
+        shape = row["n_prompt"], row["n_gen"]
+        values = row["samples_ns"]
+        if shape in samples or len(values) != repetitions:
+            raise ValueError("Engine returned duplicate workloads or an unexpected sample count")
+        if any(type(n) not in (int, float) or not math.isfinite(n) or n <= 0 for n in values):
+            raise ValueError("Engine returned an invalid duration")
+        samples[shape] = values
+    if set(samples) != set(expected):
+        raise ValueError("Engine did not return the approved workload")
+    return samples
+
+
+def scores(rows, accelerated):
+    samples = samples_for(rows, shapes(), PROFILE["repetitions"])
+    score_profile = PROFILE["score"]
+    def variation(values):
+        mid = median(values)
+        return 100 * 1.4826 * median(abs(value - mid) for value in values) / mid
+
+    scenarios = []
+    baskets = []
+    for row in PROFILE["workloads"]:
+        prompt, generated = row["prompt_tokens"], row["generated_tokens"]
+        values = samples[prompt, generated]
+        baskets.append(values)
+        seconds = median(values) / 1e9
+        reference = (prompt / score_profile["reference_prompt_tokens_per_second"]
+                     + generated / score_profile["reference_generation_tokens_per_second"])
+        scenarios.append((row["name"], prompt, generated, seconds, reference))
+    basket = sum(item[3] for item in scenarios)
+    reference_basket = sum(item[4] for item in scenarios)
+    totals = [sum(repetition) for repetition in zip(*baskets, strict=True)]
+    cv = variation(totals)
+    spread = 100 * (max(totals) - min(totals)) / median(totals)
+    track = "accelerated" if accelerated else "cpu"
+    return {
+        "score": round(1000 * reference_basket / basket, 2),
+        "basket_seconds": round(basket, 2),
+        "reference_basket_seconds": round(reference_basket, 2),
+        "prompt_tokens_per_second": round(2048e9 / median(samples[2048, 0]), 2),
+        "generation_tokens_per_second": round(128e9 / median(samples[0, 128]), 2),
+        "scenarios": [{"name": name, "prompt_tokens": prompt, "generated_tokens": generated,
+                       "measured_seconds": round(seconds, 2), "reference_seconds": round(reference, 2),
+                       "score": round(1000 * reference / seconds, 2)}
+                      for name, prompt, generated, seconds, reference in scenarios],
+        "basket_cv_percent": round(cv, 2),
+        "basket_range_percent": round(spread, 2),
+        "max_row_cv_percent": round(max(variation(n) for n in samples.values()), 2),
+        "stable": cv <= score_profile["publishable_max_basket_cv_percent"][track]
+        and spread <= score_profile["publishable_max_basket_range_percent"][track],
+    }
+
+
+def engine_env(library_dirs=()):
+    system = ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR")
+    env = {key: os.environ[key] for key in system if key in os.environ}
+    if library_dirs:
+        key = "PATH" if os.name == "nt" else "LD_LIBRARY_PATH"
+        env[key] = os.pathsep.join([*library_dirs, *([env[key]] if key in env else [])])
+    return env
+
+
+def execute(command, timeout, library_dirs):
+    completed = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True,
+                               encoding="utf-8", errors="replace", timeout=timeout, env=engine_env(library_dirs))
+    if completed.returncode:
+        error = RuntimeError(f"Benchmark engine exited with status {completed.returncode}")
+        error.local_stderr = completed.stderr[-12000:]
+        raise error
+    return completed
+
+
+def model_identity(model):
+    parts = [model]
+    match = re.fullmatch(r"(.+)-(\d{5})-of-(\d{5})\.gguf", model.name, re.I)
+    if match:
+        stem, index, total = match.groups()
+        if int(index) != 1 or not 2 <= int(total) <= 128:
+            raise ValueError("Select the first shard of a split GGUF")
+        parts = [model.with_name(f"{stem}-{n:05d}-of-{total}.gguf")
+                 for n in range(1, int(total) + 1)]
+    result = []
+    for part in parts:
+        with part.open("rb") as stream:
+            if stream.read(4) != b"GGUF":
+                raise ValueError("The selected file is not a GGUF model")
+            stream.seek(0)
+            sha = hashlib.file_digest(stream, "sha256").hexdigest()
+            size = os.fstat(stream.fileno()).st_size
+        result.append({"filename": part.name, "bytes": size, "sha256": sha})
+    return result
+
+
+def tuning_values(settings, accelerated):
+    values = {
+        "-ngl": "99" if accelerated else "0", "-t": str(settings.threads),
+        "-b": str(PROFILE["engine"]["batch"]), "-ub": str(PROFILE["engine"]["micro_batch"]),
+        "-ctk": "f16", "-ctv": "f16", "-fa": "off", "-lm": "mmap",
+    }
+    for item in settings.flag:
+        name, separator, value = item.partition("=")
+        if name not in TUNING or not separator or not re.fullmatch(r"[A-Za-z0-9_.-]+", value):
+            raise ValueError("Unsupported engine flag or value")
+        if name in {"-ngl", "-t", "-b", "-ub"} and (
+            not value.isdecimal() or not (0 if name == "-ngl" else 1) <= int(value) <= 65536
+        ):
+            raise ValueError(f"Invalid value for {name}")
+        values[name] = value
+    if (int(values["-ngl"]) > 0) != accelerated:
+        raise ValueError("GPU layers must agree with the selected devices")
+    return values
+
+
+def plan(settings):
+    engine = settings.engine.resolve(strict=True)
+    model = settings.model.resolve(strict=True)
+    devices = settings.gpu
+    library_dirs = [str(path.resolve(strict=True)) for path in getattr(settings, "library_dir", [])]
+    if settings.threads < 1 or any(not Path(path).is_dir() for path in library_dirs):
+        raise ValueError("Use a positive thread count and existing library directories")
+    if len(devices) > 2 or len(set(devices)) != len(devices) or any(not DEVICE.fullmatch(g) for g in devices):
+        raise ValueError("Select up to two distinct engine GPU identifiers")
+    if len(devices) == 2 and devices[0].rstrip("0123456789").lower() != devices[1].rstrip("0123456789").lower():
+        raise ValueError("Both GPUs must use the same engine backend")
+    if settings.split and len(devices) != 2:
+        raise ValueError("A tensor split requires two selected GPUs")
+    split = settings.split or "1/1"
+    if len(devices) == 2 and not re.fullmatch(r"[1-9][0-9]{0,2}/[1-9][0-9]{0,2}", split):
+        raise ValueError("Use two positive integer split weights, such as 1/1")
+    values = tuning_values(settings, bool(devices))
+    device_args = ["-dev", "/".join(devices) if devices else "none"]
+    if len(devices) == 2:
+        device_args.extend(("-sm", settings.split_mode, "-ts", split))
+    command = [str(engine), "-m", str(model)]
+    for key, value in values.items():
+        command.extend((key, value))
+    command.extend((*device_args, "-o", "json"))
+    warmup = PROFILE["warmup"]["accelerated" if devices else "cpu"]
+    warmup_shape = warmup["prompt_tokens"], warmup["generated_tokens"]
+    warmup_args = ["-p", "0", "-n", str(warmup["plus_generation_row_tokens"]),
+                   "-pg", f"{warmup_shape[0]},{warmup_shape[1]}", "-r", "1"]
+    return {
+        "suite": "NormieBench", "profile": PROFILE["profile_id"], "mode": "local report only",
+        "engine_sha256": digest(engine), "model_files": model_identity(model),
+        "requested_devices": devices, "split": split if len(devices) == 2 else None,
+        "settings": values, "custom_flags": settings.flag, "workloads": shapes(),
+        "library_dirs": library_dirs,
+        "repetitions": PROFILE["repetitions"], "score_definition": PROFILE["score"],
+        "device_command": [str(engine), "--list-devices"] if devices else None,
+        "warmup_command": command + warmup_args, "measured_command": command + measured_args(),
+    }
+
+
+def verify_devices(rows, devices):
+    if not devices:
+        if any(int(row.get("n_gpu_layers", 0)) != 0 for row in rows):
+            raise ValueError("CPU run reported unexpected accelerator offload")
+        return
+    for row in rows:
+        observed = set(re.findall(DEVICE, str(row.get("devices", ""))))
+        if int(row.get("n_gpu_layers", 0)) <= 0 or observed != set(devices):
+            raise ValueError("Engine did not report the selected GPUs and accelerator offload")
+
+
+def run(settings, approved):
+    if plan(settings) != approved:
+        raise ValueError("Engine or model changed after approval")
+    devices = approved["requested_devices"]
+    libraries = approved["library_dirs"]
+    if devices:
+        found = execute(approved["device_command"], 30, libraries)
+        available = set(re.findall(DEVICE, found.stdout + found.stderr))
+        if not set(devices) <= available:
+            raise ValueError("The engine did not discover all approved GPUs")
+    execute(approved["warmup_command"], 1200, libraries)
+    measured = execute(approved["measured_command"], 21600, libraries)
+    rows = json.loads(measured.stdout)
+    verify_devices(rows, devices)
+    result = scores(rows, bool(devices))
+    if not result["stable"]:
+        measured = execute(approved["measured_command"], 21600, libraries)
+        rows = json.loads(measured.stdout)
+        verify_devices(rows, devices)
+        result = scores(rows, bool(devices))
+    return {"workloads": rows, "scores": result}
+
+
+def save(directory, report):
+    directory.mkdir(parents=True, exist_ok=True)
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    file = directory / f"normiebench-{timestamp}-{uuid4().hex[:10]}.json"
+    with file.open("x", encoding="utf-8") as output:
+        json.dump(report, output, indent=2, allow_nan=False)
+        output.write("\n")
+    return file
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--engine", type=Path, required=True)
+    parser.add_argument("--model", type=Path, required=True)
+    parser.add_argument("--gpu", action="append", default=[], help="Exact llama-bench device ID")
+    parser.add_argument("--split")
+    parser.add_argument("--split-mode", choices=("layer", "row", "tensor"), default="layer")
+    parser.add_argument("--threads", type=int, default=os.cpu_count() or 1)
+    parser.add_argument("--library-dir", type=Path, action="append", default=[])
+    parser.add_argument("--flag", action="append", default=[], help="Example --flag=-fa=on")
+    parser.add_argument("--reports", type=Path, default=Path("normiebench-reports"))
+    parser.add_argument("--preview", action="store_true")
+    parser.add_argument("--approved-plan", help="SHA-256 of a previously reviewed plan")
+    settings = parser.parse_args()
+    report = {"runner": "NormieBench Python", "started_at": datetime.now(timezone.utc).isoformat(),
+              "publication": "local-only", "status": "failed"}
+    stage = "plan"
+    try:
+        approved = plan(settings)
+        content = json.dumps(approved, indent=2, sort_keys=True)
+        plan_id = hashlib.sha256(content.encode()).hexdigest()
+        print(content)
+        print("Plan SHA-256", plan_id, flush=True)
+        if settings.preview:
+            return 0
+        if settings.approved_plan != plan_id:
+            if settings.approved_plan or not sys.stdin.isatty() or input("Type RUN to approve this plan: ") != "RUN":
+                print("Run only starts with approval of this exact plan.", file=sys.stderr)
+                return 2
+        report["plan"] = approved
+        report["plan_sha256"] = plan_id
+        stage = "benchmark"
+        report.update(run(settings, approved))
+        report["status"] = "completed"
+    except (OSError, ValueError, TypeError, KeyError, RuntimeError, subprocess.TimeoutExpired) as error:
+        report["failure"] = {"stage": stage, "type": type(error).__name__}
+        report["local_error"] = str(error)
+        if getattr(error, "local_stderr", None):
+            report["local_engine_stderr"] = error.local_stderr
+    path = save(settings.reports, report)
+    print(f"Local report {path}")
+    if report["status"] == "completed":
+        print("Score", report["scores"]["score"])
+        return 0
+    print(report["local_error"], file=sys.stderr)
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

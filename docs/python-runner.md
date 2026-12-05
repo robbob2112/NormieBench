@@ -1,0 +1,32 @@
+# Python runner
+
+Use the installed Python 3.11 or newer and a compatible, independently reviewed
+local llama-bench executable and GGUF model. The runner uses the Python standard
+library and has no network client. Prepare engine/model files separately and use
+operating-system network isolation for the runner and native engine.
+
+From the repository root on Windows, preview the exact workload and commands:
+
+```powershell
+py -3.15 runner/normiebench.py --engine C:/path/llama-bench.exe --model C:/path/model.gguf --preview
+```
+
+On Linux, use `python3` and Linux paths. Add `--gpu SYCL0` (or the actual
+identifier from your engine) to select a GPU. Repeat `--gpu` once and select a
+compatible `--split-mode` and `--split` to try two devices. Use e.g.
+`--flag=-fa=on` for explicit tuning. Run the same command without `--preview`
+and type `RUN`, or supply the previously reviewed `--approved-plan` SHA-256.
+The runner rechecks the plan and refuses a changed model or executable.
+
+Successes and failures are separate files under `normiebench-reports`. Reports
+include commands, settings, and local diagnostics, so review before sharing.
+A separate `runner/review_upload.py` projects a small payload, previews its
+exact bytes and receiver, and requires interactive confirmation with `--send`.
+This preview/send utility targets a user-supplied report receiver. The Python
+runner has not been qualified against the public leaderboard's full schema.
+Custom models, engines, and tuned runs are local results.
+
+HAL integration is in `hal/`. It uses the existing installed-model catalog,
+hardware inventory, and authenticated benchmark-control broker. The worker
+enters a separate network namespace and uses files already on HAL. Published
+report downloads are available through the signed-in benchmark page.
