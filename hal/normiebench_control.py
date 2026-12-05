@@ -26,6 +26,7 @@ LIBRARIES = tuple(map(Path, (
 ARC = {"0000:04:00.0": "SYCL0", "0000:09:00.0": "SYCL1"}
 REPORT = re.compile(r"normiebench-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{10}\.json")
 EVALPLUS = Path("/scratch/b65-model-testing/standardized/evalplus/bin/python")
+MODEL_DEFAULTS = ROOT / "model-benchmark-defaults.json"
 CODING_DEFAULTS = {"batch": 512, "microbatch": 256, "context": 8192, "temperature": 0,
                    "seed": 42, "max_tokens": 1024, "flash": "on", "kv": "f16"}
 LOCK = threading.Lock()
@@ -36,6 +37,80 @@ GROUP = None
 def import_path(path):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
+
+
+def model_defaults():
+    if not MODEL_DEFAULTS.exists():
+        return {}
+    return json.loads(MODEL_DEFAULTS.read_text(encoding="utf-8"))
+
+
+def defaults_key(data):
+    return json.dumps([data.get("suite", "normiebench"), data.get("model"), data.get("backend")],
+                      ensure_ascii=False, separators=(",", ":"))
+
+
+def store_defaults(data, available_models, current_gpus, controller):
+    import_path(ROOT / "runner")
+    import evalplus_local
+    import normiebench
+
+    suite = data.get("suite", "normiebench")
+    backend = data.get("backend")
+    legacy = suite in {"hourly","fixed"}
+    if legacy:
+        models = {item["name"] for item in controller.installed_models() if item.get("benchmark")}
+        gpu = data.get("gpu")
+        targets = ("b65", "b65-1") if gpu == "compare" else (gpu,)
+        profiles = [controller.PROFILE_MAP.get((target, backend, suite)) for target in targets]
+        if not all(profiles):
+            raise ValueError("Choose a supported GPU and backend")
+    else:
+        models = available_models
+    if data.get("model") not in models or backend not in {"cpu","sycl","vulkan","littlebit"}:
+        raise ValueError("Choose an installed model and backend")
+    if not legacy and suite != "normiebench" and suite not in evalplus_local.runnable_suites():
+        raise ValueError("Choose an available benchmark suite")
+    if not legacy and suite != "normiebench" and backend not in {"cpu","sycl"}:
+        raise ValueError("Choose CPU or SYCL for a coding suite")
+    key = defaults_key(data)
+    with LOCK:
+        entries = model_defaults()
+        if data["op"] == "normiebench-reset-defaults":
+            entries.pop(key, None)
+        else:
+            before = entries.get(key, {})
+            if legacy:
+                tune = data.get("tuning", {})
+                if not isinstance(tune, dict):
+                    raise ValueError("Expected advanced tuning settings")
+                tuning = before.get("tuning", {}) | tune
+                for profile, target in zip(profiles, targets):
+                    controller.tuning.validate(tuning, profile, target)
+                entries[key] = {"tuning":tuning}
+            elif suite == "normiebench":
+                selected = settings(data, available_models, current_gpus)
+                flags = merge_flags(before.get("flags", []), selected.flag)
+                selected.flag = flags
+                normiebench.tuning_values(selected, bool(selected.gpu))
+                entries[key] = {"flags":flags}
+            else:
+                selected = settings(data, available_models, current_gpus)
+                base = dict(CODING_DEFAULTS, threads=selected.threads)
+                tuning = coding_tuning(data.get("tuning", {}), base | before.get("tuning", {}))
+                entries[key] = {"tuning": {key: value for key, value in tuning.items() if base[key] != value}}
+        descriptor, name = tempfile.mkstemp(dir=ROOT, prefix=".benchmark-defaults-")
+        try:
+            with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+                json.dump(entries, output, ensure_ascii=False, allow_nan=False, indent=2)
+            os.replace(name, MODEL_DEFAULTS)
+        finally:
+            Path(name).unlink(missing_ok=True)
+    return {"model_defaults":entries}
+
+
+def merge_flags(base, explicit):
+    return list({value.partition("=")[0]:value for value in base + explicit}.values())
 
 
 def models(controller):
@@ -192,10 +267,15 @@ def dispatch(data, controller):
                 "normiebench_defaults": {"threads":threads, "batch":engine["batch"],
                                          "microbatch":engine["micro_batch"], "flash":"off", "kv":"f16"},
                 "coding_defaults": dict(CODING_DEFAULTS, threads=threads),
+                "model_defaults": model_defaults(),
                 "reports": files[:100], "active": active()}
+    if operation in {"normiebench-save-defaults", "normiebench-reset-defaults"}:
+        return store_defaults(data, available_models, current_gpus, controller)
     if operation in {"normiebench-standard-preview", "normiebench-standard-run"}:
         return standard_dispatch(data, available_models, current_gpus, controller)
     selected = settings(data, available_models, current_gpus)
+    key = defaults_key(dict(data, suite="normiebench"))
+    selected.flag = merge_flags(model_defaults().get(key, {}).get("flags", []), selected.flag)
     if selected.split_mode not in ("layer", "row", "tensor"):
         raise ValueError("Choose a supported split mode")
     import_path(ROOT / "runner")
@@ -248,23 +328,10 @@ def run_group(runs):
         launch(run, fingerprint, "w" if index == 0 else "a").wait()
 
 
-def standard_dispatch(data, available_models, current_gpus, controller):
-    global PROCESS
-    import_path(ROOT / "runner")
-    import evalplus_local
-    suite = data.get("suite")
-    if suite not in evalplus_local.runnable_suites() or not EVALPLUS.is_file():
-        raise ValueError("No verified local evaluator is installed for this suite")
-    if data.get("backend") not in {"sycl", "cpu"} or data.get("flags") or data.get("split"):
-        raise ValueError("Coding suites support CPU or SYCL with the structured controls")
-    selected = settings(data, available_models, current_gpus)
-    if len(selected.gpu) == 2 and not data.get("compare"):
-        raise ValueError("Use separate GPU comparison for coding suites")
-    tune = data.get("tuning", {})
+def coding_tuning(tune, defaults):
     limits = {"threads": (1, 128), "batch": (1, 2048), "microbatch": (1, 1024),
               "context": (2048, 32768), "temperature": (0, 1), "seed": (0, 2**31-1),
               "max_tokens": (1, 16384)}
-    defaults = dict(CODING_DEFAULTS, threads=selected.threads)
     if not isinstance(tune, dict) or any(key not in defaults for key in tune):
         raise ValueError("Unsupported coding suite tuning")
     for key, value in tune.items():
@@ -280,6 +347,24 @@ def standard_dispatch(data, available_models, current_gpus, controller):
         raise ValueError("Micro-batch cannot exceed batch")
     if tuning["max_tokens"] >= tuning["context"]:
         raise ValueError("Generation token limit must be smaller than the context")
+    return tuning
+
+
+def standard_dispatch(data, available_models, current_gpus, controller):
+    global PROCESS
+    import_path(ROOT / "runner")
+    import evalplus_local
+    suite = data.get("suite")
+    if suite not in evalplus_local.runnable_suites() or not EVALPLUS.is_file():
+        raise ValueError("No verified local evaluator is installed for this suite")
+    if data.get("backend") not in {"sycl", "cpu"} or data.get("flags") or data.get("split"):
+        raise ValueError("Coding suites support CPU or SYCL with the structured controls")
+    selected = settings(data, available_models, current_gpus)
+    if len(selected.gpu) == 2 and not data.get("compare"):
+        raise ValueError("Use separate GPU comparison for coding suites")
+    defaults = dict(CODING_DEFAULTS, threads=selected.threads)
+    overrides = model_defaults().get(defaults_key(data), {}).get("tuning", {})
+    tuning = coding_tuning(data.get("tuning", {}), defaults | overrides)
     name, version, file, count = evalplus_local.SUITES[suite]
     config = dict(tuning, suite=suite, model=data["model"], model_path=str(selected.model.resolve()),
                   devices=selected.gpu, tuning=tuning, dataset=name, dataset_version=version,

@@ -1,5 +1,18 @@
 <label id="normie-json-row">Load benchmark JSON <input id="normie-json" type="file" accept=".json,application/json"></label>
 <pre id="normie-import-notes" role="status" hidden></pre>
+<div id="normie-default-controls">
+  <p id="normie-model-default-note" role="status"></p>
+  <button id="normie-save-defaults" type="button">Save as model defaults</button>
+  <button id="normie-reset-defaults" type="button">Reset model defaults</button>
+  <details id="normie-default-table">
+    <summary>Saved model defaults</summary>
+    <p id="normie-default-empty">No model defaults have been saved.</p>
+    <table id="normie-default-list" hidden>
+      <thead><tr><th scope="col">Model</th><th scope="col">Suite</th><th scope="col">Backend</th><th scope="col">Saved settings</th></tr></thead>
+      <tbody></tbody>
+    </table>
+  </details>
+</div>
 <div id="normie-extra" hidden>
 <p id="normie-standard" hidden></p>
 <div id="normie-fields" hidden>

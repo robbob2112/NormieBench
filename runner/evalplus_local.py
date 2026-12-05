@@ -158,6 +158,7 @@ def evaluate(directory, dataset, dataset_name):
         shutil.copyfile(Path(__file__).resolve(), directory/"grader.py")
         command = ["/usr/bin/podman","run","--rm","--pull=never","--network=none","--read-only",
                    "--cap-drop=ALL","--security-opt=no-new-privileges","--userns=keep-id",
+                   f"--user={os.getuid()}:{os.getgid()}",
                    "--pids-limit=128","--memory=8g","--cpus=4","--tmpfs=/tmp:rw,nodev,nosuid,size=1g",
                    f"--volume={directory}:/work:Z","--workdir=/work","--env=HOME=/tmp",
                    "--entrypoint=python3",BIGCODE_IMAGE,"/work/grader.py","--grade-bigcode"]

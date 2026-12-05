@@ -40,6 +40,12 @@ let requestFingerprint = null;
 let previewModel = null;
 let previewKind = null;
 const isEval = () => (catalog?.runnable_standard_suites||[]).includes(suite.value);
+const savedDefaults = () => catalog?.model_defaults?.[JSON.stringify([suite.value,model.value,backend.value])];
+
+function emphasizeDefault(field) {
+  field.options[0].style.fontWeight = "bold";
+  field.style.fontWeight = field.value === "" ? "bold" : "";
+}
 
 function numericBounds(key, coding) {
   const [, minimum, maximum] = numericChoices[key];
@@ -54,20 +60,68 @@ function numericValue(key, raw, coding) {
 }
 
 function showTuningChoices(coding) {
-  const defaults = coding ? catalog?.coding_defaults : catalog?.normiebench_defaults;
+  const saved = savedDefaults();
+  const inherited = Object.fromEntries((saved?.flags ?? []).map(flag=>flag.split("=",2)));
+  const map = {threads:"-t",batch:"-b",microbatch:"-ub",flash:"-fa",kv:"-ctk",
+    sycl_graph:"GGML_SYCL_ENABLE_GRAPH",sycl_xmx:"GGML_SYCL_ENABLE_XMX"};
+  const overrides = coding ? saved?.tuning ?? {} : Object.fromEntries(Object.entries(map)
+    .filter(([,flag])=>Object.hasOwn(inherited,flag))
+    .map(([key,flag])=>[key,key.startsWith("sycl_") ? inherited[flag]==="1"?"on":"off" : inherited[flag]]));
+  const defaults = {...(coding ? catalog?.coding_defaults : catalog?.normiebench_defaults), ...overrides};
+  function label(key) {
+    const title = Object.hasOwn(overrides,key) ? "★ Saved default" : "★ Default";
+    return defaults[key] === undefined ? title+" (backend)" : title+" ("+defaults[key]+")";
+  }
   for (const [key, [choices]] of Object.entries(numericChoices)) {
     const field = by("normie-knob-"+key);
     const current = numericValue(key, field.value, coding);
-    const fallback = defaults?.[key];
     const values = new Set(choices.filter(value => numericValue(key, value, coding) !== null));
     if (current !== null) values.add(current);
-    field.replaceChildren(new Option(fallback === undefined ? "Default" : "Default ("+fallback+")", ""),
+    field.replaceChildren(new Option(label(key), ""),
       ...Array.from(values).sort((a,b)=>a-b).map(value=>new Option(String(value),String(value))));
     if (current !== null) field.value = String(current);
+    emphasizeDefault(field);
   }
-  for (const key of ["kv", "flash"]) {
-    const fallback = defaults?.[key];
-    by("normie-knob-"+key).options[0].text = fallback === undefined ? "Default" : "Default ("+fallback+")";
+  for (const key of ["kv", "flash", "sycl_graph", "sycl_xmx"]) {
+    const field = by("normie-knob-"+key);
+    field.options[0].text = label(key);
+    emphasizeDefault(field);
+  }
+}
+
+function showDefaultControls() {
+  const saved = savedDefaults();
+  by("normie-model-default-note").textContent = saved ? "Using saved defaults for this model, suite and backend."+
+    ((saved.flags ?? []).length ? " Saved engine flags: "+saved.flags.join(", ")+".":"") :
+    "Save current tuning as the default for this model, suite and backend.";
+  by("normie-save-defaults").disabled = !catalog || !model.value || !backend.value;
+  by("normie-reset-defaults").disabled = !saved;
+}
+
+function showDefaultsTable() {
+  const table = by("normie-default-list");
+  const rows = Object.entries(catalog?.model_defaults ?? {}).sort(([a],[b])=>a.localeCompare(b))
+    .map(([key,settings])=>{
+      const [suiteId, name, engine] = JSON.parse(key);
+      const label = Array.from(suite.options).find(option=>option.value===suiteId)?.text ?? suiteId;
+      const flags = settings.flags ?? Object.entries(settings.tuning ?? {}).map(([option,value])=>option+"="+value);
+      const row = document.createElement("tr");
+      for (const text of [name,label,engine,flags.join(", ")||"Suite defaults"]) {
+        const cell = document.createElement("td");
+        cell.textContent = text;
+        row.append(cell);
+      }
+      return row;
+    });
+  table.tBodies[0].replaceChildren(...rows);
+  table.hidden = !rows.length;
+  by("normie-default-empty").hidden = !!rows.length;
+}
+
+function applyLegacyDefaults() {
+  const stored = savedDefaults()?.tuning ?? {};
+  for (const field of by("advanced").querySelectorAll("select")) {
+    if (field.value === "" && Object.hasOwn(stored,field.name)) setTuning(field,stored[field.name]);
   }
 }
 
@@ -140,6 +194,7 @@ function sharedChoices() {
   const evalRun=isEval();
   const standardSuite = standard.get(suite.value);
   const special = normie || !!standardSuite;
+  by("normie-default-controls").hidden = special && !normie && !evalRun;
   extra.hidden = !special;
   by("normie-fields").hidden = !normie && !evalRun;
   by("normie-eval-grid").hidden = !evalRun;
@@ -164,6 +219,14 @@ function sharedChoices() {
     if (backend.value==="cpu") backend.value="vulkan";
     by("createButton").textContent="Queue test";
     originalConfigure();
+    for (const field of by("advanced").querySelectorAll("select:not([multiple])")) {
+      if (field.options[0].value === "") {
+        const stored = savedDefaults()?.tuning?.[field.name];
+        field.options[0].text = stored === undefined ? "★ "+field.options[0].text : "★ Saved default ("+stored+")";
+        emphasizeDefault(field);
+      }
+    }
+    showDefaultControls();
     return;
   }
   gpu.disabled=false;backend.disabled=false;suite.disabled=false;
@@ -210,6 +273,7 @@ function sharedChoices() {
     input.closest("label").hidden=input.disabled;
   }
   refreshModels();
+  showDefaultControls();
   by("createButton").textContent=(normie||evalRun)?"Preview benchmark run":"View suite details";
   by("createButton").disabled=(normie||evalRun) && (!catalog || !model.value || !gpu.value || !backend.value);
   if (standardSuite) {
@@ -221,12 +285,46 @@ function sharedChoices() {
 }
 configure=sharedChoices;
 for (const id of ["model","gpu","backend","suite","placement"]) by(id).onchange=()=>{
+  if (["model","backend","suite"].includes(id)) clearTuningOverrides();
   clearPlan();
   sharedChoices();
 };
-form.addEventListener("input",clearPlan);
+form.addEventListener("input",event=>{
+  clearPlan();
+  if (event.target.matches("select:not([multiple])") && event.target.options[0]?.text.startsWith("★")) {
+    emphasizeDefault(event.target);
+  }
+});
+
+function clearTuningOverrides() {
+  for (const key of new Set([...knobs,...evalKnobs])) by("normie-knob-"+key).value = "";
+  by("normie-flags").value = "";
+  for (const field of by("advanced").querySelectorAll("select")) setTuning(field,undefined);
+}
+
+async function changeDefaults(operation) {
+  try {
+    const choice = suite.value==="normiebench" || isEval() ? selection() : {
+      model:model.value, backend:backend.value, gpu:gpu.value, tuning:readTuning(),
+    };
+    const result = await request({...choice, suite:suite.value, op:"normiebench-"+operation+"-defaults"});
+    catalog.model_defaults = result.model_defaults;
+    showDefaultsTable();
+    clearTuningOverrides();
+    clearPlan();
+    sharedChoices();
+    by("normie-model-default-note").textContent = operation==="save" ?
+      "Saved this model's defaults on HAL." : "Reset this model to suite defaults.";
+  } catch (error) { by("normie-model-default-note").textContent = error.message; }
+}
+
+by("normie-save-defaults").onclick = () => changeDefaults("save");
+by("normie-reset-defaults").onclick = () => changeDefaults("reset");
 form.onsubmit = async event => {
-  if (suite.value!=="normiebench" && !standard.has(suite.value)) return originalSubmit(event);
+  if (suite.value!=="normiebench" && !standard.has(suite.value)) {
+    applyLegacyDefaults();
+    return originalSubmit(event);
+  }
   event.preventDefault();
   if (standard.has(suite.value)&&!isEval()) {
     location.assign("http://10.10.0.202/standardized-benchmarks");
@@ -385,6 +483,7 @@ by("normie-json").onchange=async()=>{
 };
 request({op:"normiebench-state"}).then(value=>{
   catalog=value;
+  showDefaultsTable();
   if(location.hash==="#normiebench") suite.value="normiebench";
   sharedChoices();
 }).catch(error=>describe(error.message));
