@@ -75,12 +75,15 @@ class BenchTests(unittest.TestCase):
         approved = {"requested_devices": [], "library_dirs": [],
                     "warmup_command": ["engine", "warmup"],
                     "measured_command": ["engine", "measure"]}
-        output = SimpleNamespace(stdout=json.dumps(self.sample_rows()))
+        samples = self.sample_rows()
+        samples[0]["unneeded_engine_field"] = "discard"
+        output = SimpleNamespace(stdout=json.dumps(samples))
         with patch.object(runner, "plan", return_value=approved), \
                 patch.object(runner, "execute", return_value=output) as engine:
             report = runner.run(None, approved)
         self.assertEqual(engine.call_count, 2)
         self.assertEqual(report["scores"]["score"], 1000)
+        self.assertNotIn("unneeded_engine_field", report["workloads"][0])
         with tempfile.TemporaryDirectory() as folder:
             directory = pathlib.Path(folder)
             path = runner.save(directory, report)

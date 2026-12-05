@@ -65,6 +65,8 @@ async function refresh() {
 }
 nb("suite").onchange = () => {
   const active = nb("suite").value === "normiebench";
+  const queueForm = document.getElementById("createButton")?.closest("section");
+  if (queueForm) queueForm.hidden = nb("suite").value !== "queue";
   nb("controls").hidden = !active;
   nb("reports-panel").hidden = !active;
   nb("standard").hidden = nb("suite").value !== "standardized";

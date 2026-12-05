@@ -22,6 +22,13 @@ TUNING = {
 }
 DEVICE = re.compile(r"(?:CUDA|Vulkan|ROCm|HIP|SYCL|Metal)[0-9]+", re.I)
 SYCL_TUNING = {"GGML_SYCL_ENABLE_GRAPH", "GGML_SYCL_ENABLE_XMX"}
+REPORT_ROW_FIELDS = (
+    "build_commit", "build_number", "gpu_info", "backends", "model_type", "model_size",
+    "model_n_params", "n_batch", "n_ubatch", "n_threads", "n_gpu_layers", "type_k",
+    "type_v", "flash_attn", "split_mode", "main_gpu", "devices", "load_mode",
+    "tensor_split", "n_prompt", "n_gen", "avg_ns", "stddev_ns", "avg_ts",
+    "stddev_ts", "samples_ns", "samples_ts",
+)
 
 
 def digest(path):
@@ -307,7 +314,8 @@ def run(settings, approved):
         rows = json.loads(stdout)
         verify_devices(rows, devices)
         result = scores(rows, bool(devices))
-    return {"workloads": rows, "scores": result, "gpu_activity_by_pci": evidence}
+    workloads = [{key: row[key] for key in REPORT_ROW_FIELDS if key in row} for row in rows]
+    return {"workloads": workloads, "scores": result, "gpu_activity_by_pci": evidence}
 
 
 def save(directory, report):
