@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import normiebench as runner
 import review_upload
+import local_models
 
 
 class BenchTests(unittest.TestCase):
@@ -26,6 +27,18 @@ class BenchTests(unittest.TestCase):
         self.assertTrue(scores["stable"])
         self.assertEqual(runner.measured_args(),
                          "-p 2048 -n 128 -pg 512,256 -pg 2048,256 -pg 4096,256 -r 3".split())
+
+    def test_discover_local_models_and_skip_later_shards(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = pathlib.Path(folder)
+            model = root / "model-00001-of-00002.gguf"
+            for path in (model, root / "model-00002-of-00002.gguf"):
+                path.write_bytes(b"GGUF")
+            (root / "invalid.gguf").write_bytes(b"text")
+            with patch.object(pathlib.Path, "home", return_value=root), \
+                    patch.dict(local_models.os.environ, {"OLLAMA_MODELS": str(root)}):
+                choices = local_models.installed([root])
+            self.assertEqual(list(choices.values()), [model.resolve()])
 
     def test_plan_no_process_or_network_and_guarded_flags(self):
         with tempfile.TemporaryDirectory() as folder:

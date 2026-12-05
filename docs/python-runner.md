@@ -5,6 +5,10 @@ local llama-bench executable and GGUF model. The runner uses the Python standard
 library and has no network client. Prepare engine/model files separately and use
 operating-system network isolation for the runner and native engine.
 
+Use `--list-models` to list compatible local Ollama and LM Studio models.
+You can add a directory with `--models-dir`, then pass a listed name as
+`--installed-model` or use `--model` for a specific file.
+
 From the repository root on Windows, preview the exact workload and commands:
 
 ```powershell

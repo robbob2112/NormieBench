@@ -14,6 +14,8 @@ import threading
 from datetime import datetime, timezone
 from uuid import uuid4
 
+from local_models import installed
+
 PROFILE = json.loads((Path(__file__).parent / "profiles" / "universal-v7.json").read_text(encoding="utf-8"))
 TUNING = {
     "-b": "batch", "-ub": "micro-batch", "-ctk": "key-cache-type",
@@ -336,8 +338,12 @@ def save(directory, report):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--engine", type=Path, required=True)
-    parser.add_argument("--model", type=Path, required=True)
+    parser.add_argument("--engine", type=Path)
+    model = parser.add_mutually_exclusive_group()
+    model.add_argument("--model", type=Path)
+    model.add_argument("--installed-model")
+    parser.add_argument("--list-models", action="store_true")
+    parser.add_argument("--models-dir", type=Path, action="append", default=[])
     parser.add_argument("--gpu", action="append", default=[], help="Exact llama-bench device ID")
     parser.add_argument("--split")
     parser.add_argument("--split-mode", choices=("layer", "row", "tensor"), default="layer")
@@ -348,6 +354,16 @@ def main():
     parser.add_argument("--preview", action="store_true")
     parser.add_argument("--approved-plan", help="SHA-256 of a previously reviewed plan")
     settings = parser.parse_args()
+    if settings.list_models or settings.installed_model:
+        inventory = installed(settings.models_dir)
+        if settings.list_models:
+            print(json.dumps({name: str(path) for name, path in inventory.items()}, indent=2))
+            return 0
+        settings.model = inventory.get(settings.installed_model)
+        if settings.model is None:
+            parser.error("The selected model is unavailable. Check --list-models.")
+    if settings.engine is None or settings.model is None:
+        parser.error("Select --engine and provide --model or --installed-model")
     report = {"runner": "NormieBench Python", "started_at": datetime.now(timezone.utc).isoformat(),
               "publication": "local-only", "status": "failed"}
     stage = "plan"
