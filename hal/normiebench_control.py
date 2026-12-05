@@ -13,7 +13,10 @@ import threading
 ROOT = Path("/opt/normiebench")
 REPORTS = Path("/var/lib/hal-benchmarks/normiebench")
 ENGINE = Path("/opt/hal-llama-v1.1.1.HCJwTtrT/bin/llama-bench")
+VULKAN_ENGINE = ROOT / "engines/vulkan/bin/llama-bench"
 CATALOG = Path("/opt/hal-dashboard")
+PINNED = Path("/scratch/b65-model-testing/normiebench-qwen25-7b")
+PINNED_NAME = "NormieBench Qwen2.5-7B-Instruct Q4_K_M"
 LIBRARIES = tuple(map(Path, (
     "/opt/intel/oneapi/2026.1/lib", "/opt/intel/oneapi/dnnl/2026.0/lib",
     "/opt/hal-llama-v1.1.1.HCJwTtrT/local",
@@ -23,6 +26,7 @@ ARC = {"0000:04:00.0": "SYCL0", "0000:09:00.0": "SYCL1"}
 REPORT = re.compile(r"normiebench-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{10}\.json")
 LOCK = threading.Lock()
 PROCESS = None
+GROUP = None
 
 
 def import_path(path):
@@ -48,14 +52,43 @@ def models(controller):
                 results[name] = Path("/data/ollama/models/blobs") / ("sha256-" + digest)
         except (OSError, ValueError, KeyError, StopIteration):
             continue
+    pinned = PINNED / "qwen2.5-7b-instruct-q4_k_m-00001-of-00002.gguf"
+    second = PINNED / "qwen2.5-7b-instruct-q4_k_m-00002-of-00002.gguf"
+    if pinned.is_file() and second.is_file():
+        results[PINNED_NAME] = pinned
     return results
 
 
 def gpus():
     import_path(CATALOG)
     import hardware_inventory
-    return [{**gpu, "engine_id": ARC.get(gpu["id"])} for gpu in hardware_inventory.status()["gpus"]
-            if gpu.get("present")]
+    discovered = []
+    vulkan = vulkan_devices()
+    for gpu in hardware_inventory.status()["gpus"]:
+        if not gpu.get("present"):
+            continue
+        address = gpu["id"]
+        engine_id = ARC.get(address)
+        if engine_id:
+            pci = Path("/sys/bus/pci/devices") / address
+            if ((pci / "vendor").read_text().strip(), (pci / "device").read_text().strip()) != ("0x8086", "0xe222"):
+                engine_id = None
+        display_name = f"Intel Arc Pro B65-{engine_id[-1]}" if engine_id else gpu["model"]
+        device_ids = {}
+        if engine_id:
+            device_ids["sycl"] = engine_id
+        if address in vulkan:
+            device_ids["vulkan"] = vulkan[address]
+        discovered.append({**gpu, "display_name": display_name, "engine_id": engine_id,
+                           "engine_ids": device_ids})
+    return discovered
+
+
+def vulkan_devices():
+    mapping = ROOT / "engines/vulkan-devices.json"
+    if not VULKAN_ENGINE.is_file() or not mapping.is_file():
+        return {}
+    return json.loads(mapping.read_text(encoding="utf-8"))
 
 
 def settings(data, available_models, available_gpus):
@@ -65,7 +98,11 @@ def settings(data, available_models, available_gpus):
     selected = data.get("gpus", [])
     if not isinstance(selected, list) or len(selected) > 2:
         raise ValueError("Choose CPU or at most two discovered GPUs")
-    discovered = {gpu["id"]: gpu["engine_id"] for gpu in available_gpus if gpu["engine_id"]}
+    backend = data.get("backend") or ("sycl" if selected else "cpu")
+    if backend not in {"cpu", "sycl", "vulkan"} or (backend == "cpu") != (not selected):
+        raise ValueError("Choose a backend compatible with the selected GPUs")
+    discovered = {gpu["id"]: gpu["engine_ids"][backend] for gpu in available_gpus
+                  if backend in gpu["engine_ids"]}
     if any(item not in discovered for item in selected):
         raise ValueError("Those GPUs are unavailable in this local engine")
     flags = data.get("flags", [])
@@ -73,9 +110,11 @@ def settings(data, available_models, available_gpus):
         raise ValueError("Enter one supported flag per line")
     cores = subprocess.check_output(["/usr/bin/lscpu", "-p=CORE,SOCKET"], text=True, timeout=3)
     count = len({line for line in cores.splitlines() if line and not line.startswith("#")})
-    return argparse.Namespace(engine=ENGINE, model=model, gpu=[discovered[pci] for pci in selected],
+    engine = VULKAN_ENGINE if backend == "vulkan" else ENGINE
+    libraries = () if backend == "vulkan" else LIBRARIES
+    return argparse.Namespace(engine=engine, model=model, gpu=[discovered[pci] for pci in selected],
                               split=data.get("split") or None, split_mode=data.get("split_mode", "layer"),
-                              threads=count, flag=flags, library_dir=LIBRARIES)
+                              threads=count, flag=flags, library_dir=libraries)
 
 
 def sandbox(selected, fingerprint):
@@ -100,7 +139,7 @@ def sandbox(selected, fingerprint):
 
 
 def dispatch(data, controller):
-    global PROCESS
+    global PROCESS, GROUP
     operation = data["op"]
     if operation == "normiebench-report":
         name = data.get("name", "")
@@ -118,25 +157,52 @@ def dispatch(data, controller):
         files = sorted((path.name for path in REPORTS.glob("normiebench-*.json") if REPORT.fullmatch(path.name)),
                        reverse=True)
         return {"models": sorted(available_models), "gpus": current_gpus,
-                "reports": files[:100], "active": PROCESS is not None and PROCESS.poll() is None}
+                "model_files": {name: path.resolve().name for name, path in available_models.items()},
+                "backends": ["sycl", "cpu", *(["vulkan"] if vulkan_devices() else [])],
+                "reports": files[:100], "active": active()}
     selected = settings(data, available_models, current_gpus)
     if selected.split_mode not in ("layer", "row", "tensor"):
         raise ValueError("Choose a supported split mode")
     import_path(ROOT / "runner")
     import normiebench
-    preview = normiebench.plan(selected)
-    preview_text = json.dumps(preview, indent=2, sort_keys=True)
-    fingerprint = hashlib.sha256(preview_text.encode()).hexdigest()
+    compare = data.get("compare", False)
+    if type(compare) is not bool or (compare and (len(selected.gpu) != 2 or selected.split)):
+        raise ValueError("Separate comparison requires two selected GPUs and no split")
+    runs = [argparse.Namespace(**(vars(selected) | {"gpu": [gpu]}))
+            for gpu in selected.gpu] if compare else [selected]
+    previews = [normiebench.plan(run) for run in runs]
+    def fingerprint_for(plan):
+        return hashlib.sha256(json.dumps(plan, indent=2, sort_keys=True).encode()).hexdigest()
+    fingerprints = [fingerprint_for(preview) for preview in previews]
+    fingerprint = fingerprint_for(fingerprints) if compare else fingerprints[0]
     if operation == "normiebench-preview":
-        return {"plan": preview, "fingerprint": fingerprint, "model": data["model"], "gpus": data.get("gpus", [])}
+        plans = {"plans": previews} if compare else {"plan": previews[0]}
+        return {**plans, "fingerprint": fingerprint, "model": data["model"], "gpus": data.get("gpus", [])}
     if operation != "normiebench-run" or data.get("fingerprint") != fingerprint:
         raise ValueError("Review and approve the exact plan before starting")
     with LOCK:
-        if PROCESS is not None and PROCESS.poll() is None:
+        if active():
             raise ValueError("A NormieBench run is already active")
         if controller.running():
             raise ValueError("The HAL benchmark queue is already running a benchmark")
-        with (REPORTS / "last-run.log").open("w", encoding="utf-8") as log:
-            PROCESS = subprocess.Popen(sandbox(selected, fingerprint), stdout=log, stderr=subprocess.STDOUT,
-                                       stdin=subprocess.DEVNULL, start_new_session=True)
+        if compare:
+            GROUP = threading.Thread(target=run_group, args=(list(zip(runs, fingerprints)),), daemon=True)
+            GROUP.start()
+        else:
+            PROCESS = launch(selected, fingerprint, "w")
     return {"message": "Started locally with an isolated network namespace."}
+
+
+def active():
+    return bool((GROUP and GROUP.is_alive()) or (PROCESS and PROCESS.poll() is None))
+
+
+def launch(selected, fingerprint, mode):
+    with (REPORTS / "last-run.log").open(mode, encoding="utf-8") as log:
+        return subprocess.Popen(sandbox(selected, fingerprint), stdout=log, stderr=subprocess.STDOUT,
+                                stdin=subprocess.DEVNULL, start_new_session=True)
+
+
+def run_group(runs):
+    for index, (run, fingerprint) in enumerate(runs):
+        launch(run, fingerprint, "w" if index == 0 else "a").wait()
