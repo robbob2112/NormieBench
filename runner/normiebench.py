@@ -5,6 +5,7 @@ import json
 import math
 import os
 from pathlib import Path
+import platform
 import re
 from statistics import median
 import subprocess
@@ -336,6 +337,24 @@ def save(directory, report):
     return file
 
 
+def hardware_summary():
+    hardware = {"os": platform.system(), "kernel": platform.release(),
+                "arch": platform.machine(), "logical_cpus": os.cpu_count()}
+    try:
+        cpuinfo = Path("/proc/cpuinfo").read_text(encoding="utf-8")
+        model = re.search(r"^model name\s*:\s*(.+)$", cpuinfo, re.MULTILINE)
+        if model:
+            hardware["cpu"] = model.group(1).strip()
+        memory = Path("/proc/meminfo").read_text(encoding="utf-8")
+        total = re.search(r"^MemTotal:\s+(\d+) kB", memory, re.MULTILINE)
+        if total:
+            hardware["memory_kib"] = int(total.group(1))
+    except OSError:
+        if platform.processor():
+            hardware["cpu"] = platform.processor()
+    return hardware
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--engine", type=Path)
@@ -365,7 +384,7 @@ def main():
     if settings.engine is None or settings.model is None:
         parser.error("Select --engine and provide --model or --installed-model")
     report = {"runner": "NormieBench Python", "started_at": datetime.now(timezone.utc).isoformat(),
-              "publication": "local-only", "status": "failed"}
+              "publication": "local-only", "status": "failed", "hardware": hardware_summary()}
     stage = "plan"
     try:
         approved = plan(settings)

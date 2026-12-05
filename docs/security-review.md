@@ -8,5 +8,22 @@
 - HAL's report and run operations sit behind the existing authenticated benchmark-control gateway. The dashboard links to those operations. An unauthenticated request was served the sign-in page.
 
 The Windows verification exercised the launcher, Python unit checks and local
-plan preview. It did not execute the Windows native engine. No new model or
-engine was downloaded for the HAL deployment.
+plan preview. It did not execute the Windows native engine or alter Norton
+quarantine. The historical bootstrap scripts downloaded and executed native
+artifacts. Even a matching checksum from a release host establishes file
+identity, not whether the file's behavior is safe.
+
+HAL staged the upstream reference model separately and checked both file
+digests against the profile. The local Vulkan engine was built from a pinned
+llama.cpp source checkout with network features disabled. Standardized suites
+use separately staged datasets and a loopback model server. The grading
+process treats generated Python as untrusted. EvalPlus and LiveCodeBench use
+a separate Bubblewrap sandbox. BigCodeBench uses a pinned rootless grader
+container with networking disabled and isolated storage for the run.
+
+The public API requires the exact model split hashes and llama.cpp build
+`b10173` / `e9fa0781f`, matching workload settings and hardware fields, and a
+private machine identifier. The measured HAL reference run reported build
+number `0`, commit `unknown`, and an explicit `SYCL1` device. Its score is
+valid for the local workload. The upload helper does not relabel it or send
+that report to the public service.

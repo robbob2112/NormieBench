@@ -150,7 +150,15 @@ def dispatch(data, controller):
         path = REPORTS / name
         if path.resolve(strict=True) != path or path.stat().st_size > 500000:
             raise ValueError("Invalid report file")
-        return {"report": json.loads(path.read_text(encoding="utf-8"))}
+        report = json.loads(path.read_text(encoding="utf-8"))
+        review = None
+        if report.get("runner") == "NormieBench Python":
+            import_path(ROOT / "runner")
+            from review_upload import payload_bytes
+
+            body = payload_bytes(report)
+            review = {"body":body.decode("ascii"),"sha256":hashlib.sha256(body).hexdigest()}
+        return {"report": report, "review": review}
     current_gpus = gpus()
     if operation == "normiebench-gpus":
         return {"gpus": current_gpus}

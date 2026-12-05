@@ -26,6 +26,10 @@ def payload(report):
             "scores": {key: report["scores"][key] for key in fields}}
 
 
+def payload_bytes(report):
+    return json.dumps(payload(report), ensure_ascii=True, indent=2, sort_keys=True, allow_nan=False).encode("ascii")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("report", type=Path)
@@ -39,7 +43,7 @@ def main():
     if destination.hostname.lower() == "normiebench.com":
         parser.error("Python-port reports are not yet verified against the public leaderboard contract")
     report = json.loads(args.report.read_text(encoding="utf-8"))
-    body = json.dumps(payload(report), ensure_ascii=True, indent=2, allow_nan=False).encode("ascii")
+    body = payload_bytes(report)
     fingerprint = hashlib.sha256(body).hexdigest()
     print("Destination", args.endpoint)
     print(body.decode("ascii"))
