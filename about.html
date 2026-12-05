@@ -37,7 +37,7 @@
   <p>one command picks a cpu or gpu backend, grabs the verified pieces, warms up, runs the same five fixed measurements three times, saves the full result locally and sends a sanitized copy to the leaderboard.</p>
   <p>you can also force it. <code>cpu</code> or <code>gpu</code> for the device class, or name a single backend: <code>cuda</code>, <code>vulkan</code>, <code>metal</code>, <code>rocm</code>, <code>sycl</code>, <code>cpu</code>. handy for comparing two backends on the same card. naming one means no fallback, so it either measures that engine or tells you it can't run. auto is the default and it's what the leaderboard expects.</p>
 
-  <h2>what it downloads</h2>
+  <h2>asset sources for the upstream release</h2>
   <div class="table-scroll"><table>
     <thead><tr><th>piece</th><th>from</th><th>size</th></tr></thead>
     <tbody>
@@ -103,8 +103,8 @@
 
   <h2>run it</h2>
   <p>normal user shell. no admin, no root, no <code>sudo</code>.</p>
-  <p>linux and macos:</p><div class="cmd">curl -fsSL https://normiebench.com/run.sh | bash</div>
-  <p>windows:</p><div class="cmd">irm https://normiebench.com/run.ps1 | iex</div>
+  <p>The Python port uses already installed assets, previews its commands and saves its reports locally. The historical descriptions on this page refer to the original upstream release.</p><p>linux and macos:</p><div class="cmd">bash run.sh --engine /path/llama-bench --model /path/model.gguf --preview</div>
+  <p>windows:</p><div class="cmd">powershell -File .\run.ps1 --engine C:/path/llama-bench.exe --model C:/path/model.gguf --preview</div>
   <p>set <code>NORMIEBENCH_DEVICE=cpu</code> or <code>gpu</code> to force a device class. on a multi-gpu box set <code>NORMIEBENCH_GPU_INDEX=1</code> (or another zero-based index) to pick a different card. set <code>NORMIEBENCH_SINGLE_GPU=1</code> to bypass an approved whole-machine plan. set <code>NORMIEBENCH_NO_SUBMIT=1</code> for a local-only run, which also turns off fatal-error reports.</p>
 
   <h2>source</h2>

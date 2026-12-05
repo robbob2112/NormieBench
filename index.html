@@ -144,9 +144,9 @@
           <span class="paste-label" id="pasteLabel">paste into terminal</span>
         </div>
         <div class="command-row">
-          <div class="command-body active" data-command="linux">curl -fsSL https://normiebench.com/run.sh | bash</div>
-          <div class="command-body" data-command="macos">curl -fsSL https://normiebench.com/run.sh | bash</div>
-          <div class="command-body" data-command="windows">irm https://normiebench.com/run.ps1 | iex</div>
+          <div class="command-body active" data-command="linux">bash run.sh --engine /path/llama-bench --model /path/model.gguf --preview</div>
+          <div class="command-body" data-command="macos">bash run.sh --engine /path/llama-bench --model /path/model.gguf --preview</div>
+          <div class="command-body" data-command="windows">powershell -File .\run.ps1 --engine C:/path/llama-bench.exe --model C:/path/model.gguf --preview</div>
           <button class="copy" id="copy" type="button">copy</button>
         </div>
       </div>

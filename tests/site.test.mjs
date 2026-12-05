@@ -43,33 +43,19 @@ test("bootstrap scripts are served as text, not as a binary download", async () 
   }
 });
 
-test("one-command URLs and release versions stay aligned", async () => {
-  const files = await Promise.all([
-    text("index.html"),
-    text("about.html"),
-    text("README.md"),
-    text("run.ps1"),
-    text("run.sh"),
-  ]);
-  assert.ok(files.every(value => !value.includes("normiebench.pages.dev")));
-  assert.ok(files.every(value => !value.includes("github.com/brando69")));
-
-  const [cargo, pipeline, powershell, shell, worker] = await Promise.all([
-    text("runner/Cargo.toml"),
-    text(".gitlab-ci.yml"),
-    text("run.ps1"),
-    text("run.sh"),
-    text("worker.js"),
-  ]);
-  const versions = [
-    cargo.match(/^version = "([^"]+)"/m)?.[1],
-    pipeline.match(/RUNNER_VERSION: "([^"]+)"/)?.[1],
-    powershell.match(/\$version = "([^"]+)"/)?.[1],
-    shell.match(/^version="([^"]+)"/m)?.[1],
-    worker.match(/const API_VERSION = "([^"]+)"/)?.[1],
-  ];
-  assert.ok(versions.every(Boolean));
-  assert.equal(new Set(versions).size, 1, `release version mismatch: ${versions.join(", ")}`);
+test("published example commands use the checked-out Python port and preview first", async () => {
+  const [index, about, shell, powershell, pipeline] = await Promise.all(
+    ["index.html", "about.html", "run.sh", "run.ps1", ".gitlab-ci.yml"].map(text),
+  );
+  for (const page of [index, about]) {
+    assert.ok(page.includes("bash run.sh --engine /path/llama-bench --model /path/model.gguf --preview"));
+    assert.ok(page.includes("--model C:/path/model.gguf --preview"));
+  }
+  assert.ok(shell.includes("/runner/normiebench.py"));
+  assert.ok(powershell.includes("normiebench.py"));
+  assert.doesNotMatch(shell + powershell, /Invoke-WebRequest|Invoke-Expression|curl|wget/);
+  assert.match(pipeline, /python -m unittest/);
+  assert.doesNotMatch(pipeline, /cargo build|wrangler deploy/);
 });
 
 test("v6 stays immutable while v6 and v7 share the leaderboard", async () => {
