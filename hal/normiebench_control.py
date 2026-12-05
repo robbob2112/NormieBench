@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import tempfile
 import threading
 
 ROOT = Path("/opt/normiebench")
@@ -24,6 +25,7 @@ LIBRARIES = tuple(map(Path, (
 # Existing HAL assignments, paired by PCI identity with the site hardware inventory.
 ARC = {"0000:04:00.0": "SYCL0", "0000:09:00.0": "SYCL1"}
 REPORT = re.compile(r"normiebench-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{10}\.json")
+EVALPLUS = Path("/scratch/b65-model-testing/standardized/evalplus/bin/python")
 LOCK = threading.Lock()
 PROCESS = None
 GROUP = None
@@ -159,7 +161,10 @@ def dispatch(data, controller):
         return {"models": sorted(available_models), "gpus": current_gpus,
                 "model_files": {name: path.resolve().name for name, path in available_models.items()},
                 "backends": ["sycl", "cpu", *(["vulkan"] if vulkan_devices() else [])],
+                "runnable_standard_suites": ["humaneval", "mbpp"] if EVALPLUS.is_file() else [],
                 "reports": files[:100], "active": active()}
+    if operation in {"normiebench-standard-preview", "normiebench-standard-run"}:
+        return standard_dispatch(data, available_models, current_gpus, controller)
     selected = settings(data, available_models, current_gpus)
     if selected.split_mode not in ("layer", "row", "tensor"):
         raise ValueError("Choose a supported split mode")
@@ -206,3 +211,59 @@ def launch(selected, fingerprint, mode):
 def run_group(runs):
     for index, (run, fingerprint) in enumerate(runs):
         launch(run, fingerprint, "w" if index == 0 else "a").wait()
+
+
+def standard_dispatch(data, available_models, current_gpus, controller):
+    global PROCESS
+    import_path(ROOT / "runner")
+    import evalplus_local
+    suite = data.get("suite")
+    if suite not in evalplus_local.SUITES or not EVALPLUS.is_file():
+        raise ValueError("No verified local evaluator is installed for this suite")
+    if data.get("backend") not in {"sycl", "cpu"} or data.get("flags") or data.get("split"):
+        raise ValueError("EvalPlus supports CPU or SYCL with the structured controls")
+    selected = settings(data, available_models, current_gpus)
+    if len(selected.gpu) == 2 and not data.get("compare"):
+        raise ValueError("Use separate GPU comparison for EvalPlus")
+    tune = data.get("tuning", {})
+    limits = {"threads": (1, 128), "batch": (1, 2048), "microbatch": (1, 1024),
+              "context": (2048, 32768), "temperature": (0, 1), "seed": (0, 2**31-1)}
+    defaults = {"threads": selected.threads, "batch": 512, "microbatch": 256,
+                "context": 8192, "temperature": 0, "seed": 42, "flash":"on", "kv":"f16"}
+    if not isinstance(tune, dict) or any(key not in defaults for key in tune):
+        raise ValueError("Unsupported EvalPlus tuning")
+    for key, value in tune.items():
+        if key == "flash" and value not in ("on", "off"):
+            raise ValueError("Flash Attention requires on or off")
+        if key == "kv" and value not in ("f16", "q8_0", "q4_0"):
+            raise ValueError("Unsupported KV cache type")
+        if key in limits and (type(value) not in (int, float) or not limits[key][0] <= value <= limits[key][1]
+                              or (key != "temperature" and type(value) is not int)):
+            raise ValueError(f"Invalid value for {key}")
+    tuning = defaults | tune
+    if tuning["microbatch"] > tuning["batch"]:
+        raise ValueError("Micro-batch cannot exceed batch")
+    name, version, file, count = evalplus_local.SUITES[suite]
+    config = dict(tuning, suite=suite, model=data["model"], model_path=str(selected.model.resolve()),
+                  devices=selected.gpu, tuning=tuning, dataset=name, dataset_version=version,
+                  cases=count, endpoint="loopback only")
+    fingerprint = hashlib.sha256(json.dumps(config, sort_keys=True).encode()).hexdigest()
+    if data["op"] == "normiebench-standard-preview":
+        return {"plan": config, "fingerprint": fingerprint}
+    if data.get("fingerprint") != fingerprint:
+        raise ValueError("Review the exact standardized plan before starting")
+    with LOCK:
+        if active() or controller.running():
+            raise ValueError("A benchmark is already active")
+        REPORTS.mkdir(exist_ok=True)
+        descriptor, path = tempfile.mkstemp(dir=REPORTS, prefix=".evalplus-plan-", suffix=".json")
+        with os.fdopen(descriptor, "w", encoding="utf-8") as destination:
+            json.dump(config, destination, allow_nan=False)
+        os.chmod(path, 0o644)
+        with (REPORTS / "last-evalplus.log").open("w", encoding="utf-8") as log:
+            PROCESS = subprocess.Popen(["/usr/bin/systemd-run", "--wait", "--collect", "--pipe",
+                "--property=User=codex", "--property=PrivateNetwork=yes", "--property=IPAddressDeny=any",
+                "--property=IPAddressAllow=localhost", "--property=RuntimeMaxSec=21600",
+                str(EVALPLUS), str(ROOT / "runner/evalplus_local.py"), "--plan", path],
+                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+    return {"message":"Started local EvalPlus. Model requests are restricted to loopback."}

@@ -20,6 +20,7 @@ const gpu = by("gpu");
 const model = by("model");
 const form = by("create");
 const knobs = ["threads","batch","microbatch","flash","kv","sycl_graph","sycl_xmx"];
+const evalKnobs = ["threads","batch","microbatch","flash","kv","context","temperature","seed"];
 const pci = {"b65":"0000:04:00.0", "b65-1":"0000:09:00.0"};
 const gpuAddress = value => pci[value] || (value?.startsWith("normie-pci:") ? value.slice(11) : null);
 const gpuOption = address => Object.keys(pci).find(key=>pci[key]===address) || "normie-pci:"+address;
@@ -28,6 +29,8 @@ const hiddenFields = ["duration","minutes","parallel","placement","schedule","co
 let catalog = null;
 let requestFingerprint = null;
 let previewModel = null;
+let previewKind = null;
+const isEval = () => (catalog?.runnable_standard_suites||[]).includes(suite.value);
 
 async function request(data) {
   const response = await fetch("/llama/benchmark-control/api", {
@@ -67,11 +70,20 @@ function selection() {
   const value = gpu.value;
   const address=gpuAddress(value);
   const selected = value==="both"||value==="compare" ? Object.values(pci) : (address ? [address] : []);
-  return {
+  const data = {
     model:model.value, backend:backend.value, gpus:selected, compare:value==="compare",
     split:value==="both"?by("normie-split").value.trim():"",
     split_mode:by("normie-mode").value, flags:preferences()
   };
+  if (isEval()) {
+    const numeric = new Set(["threads","batch","microbatch","context","temperature","seed"]);
+    const pairs=evalKnobs.flatMap(key=>{
+      const value=by("normie-knob-"+key).value;
+      return value ? [[key,numeric.has(key)?Number(value):value]] : [];
+    });
+    return {...data,suite:suite.value,flags:[],tuning:Object.fromEntries(pairs)};
+  }
+  return data;
 }
 function refreshModels() {
   for (const name of Object.keys(catalog?.model_files || {})) {
@@ -81,19 +93,21 @@ function refreshModels() {
       model.add(option);
     }
   }
-  for (const option of model.options) option.disabled = suite.value==="normiebench" &&
+  for (const option of model.options) option.disabled = (suite.value==="normiebench" || isEval()) &&
     catalog && !Object.hasOwn(catalog.model_files,option.value);
   if (model.selectedOptions[0]?.disabled) model.value=Array.from(model.options).find(item=>!item.disabled)?.value || "";
 }
 function sharedChoices() {
   const normie = suite.value==="normiebench";
+  const evalRun=isEval();
   const standardSuite = standard.get(suite.value);
   const special = normie || !!standardSuite;
   extra.hidden = !special;
-  by("normie-fields").hidden = !normie;
+  by("normie-fields").hidden = !normie && !evalRun;
+  by("normie-eval-grid").hidden = !evalRun;
+  by("normie-flag-row").hidden = !normie;
   by("normie-standard").hidden = !standardSuite;
-  by("normie-json-row").hidden = !normie;
-  by("normie-run").hidden = !normie;
+  by("normie-run").hidden = !normie && !evalRun;
   for (const id of hiddenFields) {
     const control = by(id);
     const label = control.closest("label");
@@ -132,13 +146,14 @@ function sharedChoices() {
     if (address) {
       option.disabled=!device || !Object.keys(device.engine_ids||{}).length;
       if (device) option.text=[device.display_name||device.model,device.id].join(" · ");
-    } else if (option.value==="cpu") option.disabled=!normie;
-    else option.disabled=Object.values(pci).some(address=>!Object.keys(discovered.get(address)?.engine_ids||{}).length);
+    } else if (option.value==="cpu") option.disabled=!normie&&!evalRun;
+    else option.disabled=(evalRun&&option.value==="both")||
+      Object.values(pci).some(address=>!Object.keys(discovered.get(address)?.engine_ids||{}).length);
   }
   if (!gpu.value || gpu.selectedOptions[0]?.disabled) gpu.value=listed.find(option=>!option.disabled)?.value||"";
   for (const option of backend.options) {
     const addresses = gpu.value==="both"||gpu.value==="compare" ? Object.values(pci) : [gpuAddress(gpu.value)];
-    option.disabled=option.value==="littlebit" || (gpu.value==="cpu" ? option.value!=="cpu" :
+    option.disabled=option.value==="littlebit" || (evalRun&&option.value==="vulkan") || (gpu.value==="cpu" ? option.value!=="cpu" :
       !((catalog?.backends ?? ["sycl"]).includes(option.value) && addresses.every(address =>
         !!discovered.get(address)?.engine_ids?.[option.value])));
   }
@@ -150,17 +165,18 @@ function sharedChoices() {
   by("normie-mode").disabled=gpu.value!=="both";
   for (const key of ["sycl_graph","sycl_xmx"]) {
     const input=by("normie-knob-"+key);
-    input.disabled=backend.value!=="sycl";
+    input.disabled=!normie||backend.value!=="sycl";
     if(input.disabled) input.value="";
     input.closest("label").hidden=input.disabled;
   }
   refreshModels();
-  by("createButton").textContent=normie?"Preview NormieBench run":"View suite details";
-  by("createButton").disabled=normie && (!catalog || !model.value || !gpu.value || !backend.value);
+  by("createButton").textContent=(normie||evalRun)?"Preview benchmark run":"View suite details";
+  by("createButton").disabled=(normie||evalRun) && (!catalog || !model.value || !gpu.value || !backend.value);
   if (standardSuite) {
     by("normie-standard").textContent=standardSuite[1]+" · "+standardSuite[2]+
-      ". HAL’s archived results are available below. Interactive execution requires a verified local evaluator.";
-    by("createButton").disabled=false;
+      (evalRun?". Generated code is evaluated in an isolated local worker.":
+        ". HAL’s archived results are available below. Interactive execution requires a verified local evaluator.");
+    if (!evalRun) by("createButton").disabled=false;
   }
 }
 configure=sharedChoices;
@@ -172,14 +188,15 @@ form.addEventListener("input",clearPlan);
 form.onsubmit = async event => {
   if (suite.value!=="normiebench" && !standard.has(suite.value)) return originalSubmit(event);
   event.preventDefault();
-  if (standard.has(suite.value)) {
+  if (standard.has(suite.value)&&!isEval()) {
     location.assign("http://10.10.0.202/standardized-benchmarks");
     return;
   }
   clearPlan();
   try {
     const data=selection();
-    const preview=await request({...data,op:"normiebench-preview"});
+    previewKind=isEval()?"normiebench-standard":"normiebench";
+    const preview=await request({...data,op:previewKind+"-preview"});
     requestFingerprint=preview.fingerprint;
     previewModel=data;
     by("normie-plan").textContent=JSON.stringify(preview.plans || preview.plan,null,2);
@@ -191,19 +208,112 @@ form.onsubmit = async event => {
 by("normie-run").onclick=async()=>{
   if (!requestFingerprint || !previewModel) return;
   try {
-    const response=await request({...previewModel,op:"normiebench-run",fingerprint:requestFingerprint});
+    const response=await request({...previewModel,op:previewKind+"-run",fingerprint:requestFingerprint});
     clearPlan();
     describe(response.message);
   } catch(error) { describe(error.message); }
 };
+function showImport(applied, ignored) {
+  const notes=by("normie-import-notes");
+  notes.hidden=false;
+  notes.textContent=[
+    applied.length ? "Filled: "+applied.join(", ") : "No compatible fields were found.",
+    ignored.length ? "Skipped: "+ignored.slice(0,30).join(", ")+(ignored.length>30?" and more":"") : "",
+    "Review the form before starting a run."
+  ].filter(Boolean).join("\n");
+}
+function genericImport(data) {
+  const {recognized,ignored}=benchmarkJsonSettings(data);
+  const applied=[];
+  function apply(field,fn) {
+    if (!recognized.has(field)) return;
+    const record=recognized.get(field);
+    if (fn(record.value)) applied.push(field);
+    else ignored.push(record.path+" (unavailable or invalid here)");
+  }
+  function choose(control,value) {
+    if(typeof value!=="string") return false;
+    const name=value.trim().toLowerCase();
+    const option=Array.from(control.options).find(item=>!item.disabled&&(item.value.toLowerCase()===name||
+      item.text.toLowerCase()===name));
+    if(!option)return false;
+    control.value=option.value;
+    return true;
+  }
+  apply("suite",value=>{
+    if(typeof value!=="string") return false;
+    const name=value.toLowerCase();
+    const mapped=name.includes("normiebench")?"normiebench":known.find(([id,label])=>
+      name===id||name===label.toLowerCase()||name.startsWith(label.toLowerCase().split(" v")[0]))?.[0];
+    return choose(suite,mapped||value);
+  });
+  sharedChoices();
+  apply("model",value=>choose(model,value));
+  apply("gpus",value=>{
+    const entries=Array.isArray(value)?value:[value];
+    if(!entries.length)return choose(gpu,"cpu");
+    if(entries.length>2||!entries.every(item=>typeof item==="string"))return false;
+    const addresses=entries.map(item=>{
+      const exact=(catalog?.gpus||[]).find(row=>row.id===item||
+        row.display_name?.toLowerCase()===item.toLowerCase()||
+        Object.values(row.engine_ids||{}).includes(item));
+      return exact?.id;
+    });
+    if(entries.length===2) {
+      return addresses.every(address=>Object.values(pci).includes(address)) &&
+        new Set(addresses).size===2 && choose(gpu,"both");
+    }
+    return addresses[0]?choose(gpu,gpuOption(addresses[0])):choose(gpu,entries[0]);
+  });
+  sharedChoices();
+  apply("backend",value=>choose(backend,value));
+  const isNormie=suite.value==="normiebench";
+  function tuning(key,value) {
+    const target=by("normie-knob-"+key);
+    if(!isNormie) {
+      const legacy=by("tuning-"+key);
+      return legacy ? choose(legacy,JSON.stringify(value)) : false;
+    }
+    if(!target || target.disabled || !["string","number","boolean"].includes(typeof value))return false;
+    const normalized=typeof value==="boolean"?(value?"on":"off"):String(value);
+    if(target.tagName==="SELECT")return choose(target,normalized);
+    if(!/^[1-9][0-9]{0,4}$/.test(normalized)||Number(normalized)>65536)return false;
+    target.value=normalized;
+    return true;
+  }
+  for(const key of [...knobs,"context","temperature","seed"]) apply(key,value=>tuning(key,value));
+  apply("split_mode",value=>isNormie&&gpu.value==="both"&&choose(by("normie-mode"),value));
+  apply("split",value=>{
+    if(!isNormie||gpu.value!=="both")return false;
+    const weights=Array.isArray(value)?value.join("/"):value;
+    if(typeof weights!=="string"||!/^\d{1,3}\/\d{1,3}$/.test(weights))return false;
+    by("normie-split").value=weights;return true;
+  });
+  apply("flags",value=>{
+    if(!isNormie||!Array.isArray(value)||value.length>12||
+      !value.every(item=>typeof item==="string"&&/^(?:-(?:t|b|ub|ctk|ctv|fa|ngl|lm)|GGML_SYCL_ENABLE_(?:GRAPH|XMX))=[A-Za-z0-9_.-]+$/.test(item)))return false;
+    by("normie-flags").value=value.join("\n");return true;
+  });
+  apply("duration",value=>{
+    if(isNormie||standard.has(suite.value)||!Number.isFinite(value)||value<1)return false;
+    if(choose(by("duration"),String(value)))return true;
+    if(!choose(by("duration"),"custom"))return false;
+    by("minutes").value=String(value/60);
+    by("duration").dispatchEvent(new Event("change"));return true;
+  });
+  clearPlan();
+  showImport(applied,ignored);
+}
 by("normie-json").onchange=async()=>{
   try {
     const file=by("normie-json").files[0];
-    if (!file || file.size>500000) throw new Error("Choose a NormieBench JSON report under 500 KB");
+    if (!file || file.size>500000) throw new Error("Choose a benchmark JSON file under 500 KB");
     const data=JSON.parse(await file.text());
     const plan=data.plan||data;
-    if (plan.suite!=="NormieBench" || !Array.isArray(plan.requested_devices) || !Array.isArray(plan.model_files))
-      throw new Error("This file does not contain a NormieBench run plan");
+    if (plan?.suite!=="NormieBench" || !Array.isArray(plan.requested_devices) || !Array.isArray(plan.model_files)) {
+      genericImport(data);
+      return;
+    }
     suite.value="normiebench";
     const weight=plan.model_files[0]?.filename;
     const modelMatch=Object.entries(catalog?.model_files||{}).find(([,name])=>name===weight);
@@ -221,9 +331,10 @@ by("normie-json").onchange=async()=>{
     by("normie-flags").value=Array.isArray(plan.custom_flags)?plan.custom_flags.filter(item=>typeof item==="string").slice(0,12).join("\n"):"";
     clearPlan();
     sharedChoices();
-    describe(modelMatch?"Settings restored. Preview a fresh run before starting.":"Settings restored. Select an installed model before previewing.");
+    showImport(["suite","GPU","backend","split","tuning flags",...(modelMatch?["model"]:[])],
+      modelMatch?["result measurements and recorded commands"]:["model (choose an installed copy)","result measurements and recorded commands"]);
     if(!modelMatch) model.selectedIndex=-1;
-  } catch(error) {describe(error.message);}
+  } catch(error) {showImport([], [error.message]);}
   finally {by("normie-json").value="";}
 };
 request({op:"normiebench-state"}).then(value=>{
