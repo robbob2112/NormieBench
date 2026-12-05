@@ -28,6 +28,8 @@ function benchmarkJsonSettings(input) {
     temperature:["temperature","temp"],
     seed:["seed","rng_seed"],
     max_tokens:["max_tokens","max_new_tokens","generation_token_limit"],
+    gpu_layers:["gpu_layers","n_gpu_layers","n_gpu_layers_offload","ngl"],
+    load_mode:["load_mode","model_load_mode"],
   };
   const lookup = new Map(Object.entries(aliases).flatMap(([field,names]) => names.map(name=>[name,field])));
   const normalize = key => key.replace(/([a-z])([A-Z])/g,"$1_$2").toLowerCase().replace(/^[\s-]+/,"").replace(/[\s-]+/g,"_");

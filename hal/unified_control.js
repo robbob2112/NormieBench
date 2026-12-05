@@ -19,7 +19,7 @@ backend.add(new Option("CPU", "cpu"));
 const gpu = by("gpu");
 const model = by("model");
 const form = by("create");
-const knobs = ["threads","batch","microbatch","flash","kv","sycl_graph","sycl_xmx"];
+const knobs = ["threads","batch","microbatch","flash","kv","gpu_layers","load_mode","sycl_graph","sycl_xmx"];
 const evalKnobs = ["threads","batch","microbatch","flash","kv","context","temperature","seed","max_tokens"];
 const numericChoices = {
   threads: [[1,2,4,6,8,12,16,20,24,32,48,64,96,128], 1, 128],
@@ -29,6 +29,7 @@ const numericChoices = {
   temperature: [[0,0.1,0.2,0.4,0.6,0.7,0.8,1], 0, 1],
   seed: [[0,1,42,123,1234,12345], 0, 2147483647],
   max_tokens: [[128,256,512,1024,2048,4096,8192,16384], 1, 16384],
+  gpu_layers: [[1,8,16,24,32,48,64,99], 1, 65536],
 };
 const pci = {"b65":"0000:04:00.0", "b65-1":"0000:09:00.0"};
 const gpuAddress = value => pci[value] || (value?.startsWith("normie-pci:") ? value.slice(11) : null);
@@ -62,12 +63,13 @@ function numericValue(key, raw, coding) {
 function showTuningChoices(coding) {
   const saved = savedDefaults();
   const inherited = Object.fromEntries((saved?.flags ?? []).map(flag=>flag.split("=",2)));
-  const map = {threads:"-t",batch:"-b",microbatch:"-ub",flash:"-fa",kv:"-ctk",
+  const map = {threads:"-t",batch:"-b",microbatch:"-ub",flash:"-fa",kv:"-ctk",gpu_layers:"-ngl",load_mode:"-lm",
     sycl_graph:"GGML_SYCL_ENABLE_GRAPH",sycl_xmx:"GGML_SYCL_ENABLE_XMX"};
   const overrides = coding ? saved?.tuning ?? {} : Object.fromEntries(Object.entries(map)
     .filter(([,flag])=>Object.hasOwn(inherited,flag))
     .map(([key,flag])=>[key,key.startsWith("sycl_") ? inherited[flag]==="1"?"on":"off" : inherited[flag]]));
   const defaults = {...(coding ? catalog?.coding_defaults : catalog?.normiebench_defaults), ...overrides};
+  defaults.gpu_layers ??= backend.value==="cpu" ? 0 : 99;
   function label(key) {
     const title = Object.hasOwn(overrides,key) ? "★ Saved default" : "★ Default";
     return defaults[key] === undefined ? title+" (backend)" : title+" ("+defaults[key]+")";
@@ -82,7 +84,7 @@ function showTuningChoices(coding) {
     if (current !== null) field.value = String(current);
     emphasizeDefault(field);
   }
-  for (const key of ["kv", "flash", "sycl_graph", "sycl_xmx"]) {
+  for (const key of ["kv", "flash", "load_mode", "sycl_graph", "sycl_xmx"]) {
     const field = by("normie-knob-"+key);
     field.options[0].text = label(key);
     emphasizeDefault(field);
@@ -150,7 +152,8 @@ function applyTuning(selection) {
 }
 function preferences() {
   const tune = currentTuning();
-  const flags = [["threads","-t"],["batch","-b"],["microbatch","-ub"],["flash","-fa"]]
+  const flags = [["threads","-t"],["batch","-b"],["microbatch","-ub"],["flash","-fa"],
+    ["gpu_layers","-ngl"],["load_mode","-lm"]]
     .filter(([key]) => tune[key]).map(([key, flag]) => flag+"="+tune[key]);
   if (tune.kv) flags.push("-ctk="+tune.kv,"-ctv="+tune.kv);
   for (const [key,name] of [["sycl_graph","GGML_SYCL_ENABLE_GRAPH"],["sycl_xmx","GGML_SYCL_ENABLE_XMX"]]) {
@@ -263,6 +266,12 @@ function sharedChoices() {
     backend.value=Array.from(backend.options).find(option=>!option.disabled)?.value||"";
   }
   showTuningChoices(evalRun);
+  for (const [key, hidden] of [["gpu_layers",!normie||backend.value==="cpu"],["load_mode",!normie]]) {
+    const field = by("normie-knob-"+key);
+    field.closest("label").hidden = hidden;
+    field.disabled = hidden;
+    if (hidden) field.value = "";
+  }
   by("normie-split-row").hidden=gpu.value!=="both";
   by("normie-split").disabled=gpu.value!=="both";
   by("normie-mode").disabled=gpu.value!=="both";

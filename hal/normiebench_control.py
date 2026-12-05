@@ -265,7 +265,8 @@ def dispatch(data, controller):
                     "vulkan" in gpu["engine_ids"] for gpu in current_gpus) else [])],
                 "runnable_standard_suites": evalplus_local.runnable_suites() if EVALPLUS.is_file() else [],
                 "normiebench_defaults": {"threads":threads, "batch":engine["batch"],
-                                         "microbatch":engine["micro_batch"], "flash":"off", "kv":"f16"},
+                                         "microbatch":engine["micro_batch"], "flash":"off", "kv":"f16",
+                                         "load_mode":"mmap"},
                 "coding_defaults": dict(CODING_DEFAULTS, threads=threads),
                 "model_defaults": model_defaults(),
                 "reports": files[:100], "active": active()}

@@ -23,6 +23,8 @@
     <label>Micro-batch <select id="normie-knob-microbatch"></select></label>
     <label>Flash Attention <select id="normie-knob-flash"><option value="">Profile default</option><option>on</option><option>off</option></select></label>
     <label>KV cache <select id="normie-knob-kv"><option value="">Profile default</option><option>f16</option><option>q8_0</option><option>q4_0</option></select></label>
+    <label id="normie-gpu-layers">GPU layers <span title="Offloads this many model layers to the selected GPU. The benchmark requires a positive number on GPU runs.">ⓘ</span><select id="normie-knob-gpu_layers"></select></label>
+    <label id="normie-load-mode">Model load mode <span title="Controls how the engine reads the model weights. The default uses a memory map.">ⓘ</span><select id="normie-knob-load_mode"><option value="">Default</option><option>auto</option><option>mmap</option><option>none</option><option>dio</option></select></label>
     <label>SYCL graphs <span title="Uses the driver’s graph execution path. Enable it only for a tuning comparison on the selected SYCL build.">ⓘ</span><select id="normie-knob-sycl_graph"><option value="">Backend default</option><option>on</option><option>off</option></select></label>
     <label>SYCL XMX <span title="Controls use of Intel matrix engines by this SYCL backend. Actual speed depends on the model and settings.">ⓘ</span><select id="normie-knob-sycl_xmx"><option value="">Backend default</option><option>on</option><option>off</option></select></label>
   </div>
