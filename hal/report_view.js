@@ -14,6 +14,10 @@ const number = (value, places = 2) => Number.isFinite(value) ? value.toLocaleStr
   maximumFractionDigits: places,
 }) : null;
 const measured = (value, unit) => number(value) === null ? null : number(value) + " " + unit;
+const qwenTiers = [
+  ["1.5B", 1.12e9, 28672], ["3B", 2.10e9, 36864], ["7B", 4.683e9, 57344],
+  ["14B", 8.99e9, 196608], ["32B", 19.85e9, 262144],
+];
 
 function node(tag, text) {
   const element = document.createElement(tag);
@@ -54,6 +58,9 @@ function render(name, report, preview) {
   const model = report.model ?? generation.model_type ?? plan.model_files?.[0]?.filename;
   const devices = plan.requested_devices ?? report.results?.map(row => row.device ?? "CPU") ?? [];
   const backend = devices[0]?.match(/^[A-Za-z]+/)?.[0] ?? "CPU";
+  const inventory = report.device_inventory ?? {};
+  const memoryBudget = devices.length === 1 ? inventory[devices[0]]?.memory_mib * 1048576 :
+    devices.length === 0 ? hw.memory_kib * 1024 : NaN;
   panel.replaceChildren(node("h2", report.suite ?? plan.suite ?? report.runner),
     node("p", [model, devices.join(" / "), report.status].filter(Boolean).join(" · ")));
   if (score) {
@@ -76,11 +83,17 @@ function render(name, report, preview) {
     const resident = Object.entries(report.gpu_activity_by_pci ?? {})
       .filter(([,device]) => device.peak_resident_vram_kib >= 1024 * 1024)
       .map(([pci,device]) => pci+" · "+measured(device.peak_resident_vram_kib / 1048576,"GiB"));
-    panel.append(section("What this run demonstrated", [
+    const estimates = denseReference && memoryBudget > 0 ? qwenTiers.map(([name, bytes, kv]) => [
+      "Qwen2.5 "+name+" Q4_K_M",
+      name === "7B" ? measured(tg,"t/s measured") : bytes+4096*kv+0.7e9 <= memoryBudget ?
+        measured(tg*4.683e9/bytes,"t/s estimated") : "Above the recorded memory budget",
+    ]) : [];
+    panel.append(section("What this machine can run", [
       ["Model actually tested", model],
       ["Model tensor size", generation.model_size > 0 ? measured(generation.model_size / 1073741824,"GiB") : null],
       ["Measured generation", measured(tg,"t/s")],
       ["Peak resident VRAM observed per active GPU", resident.join(", ") || null],
+      ...estimates,
     ]));
   } else if (report.failure) {
     panel.append(section("Failure", [["Stage", report.failure.stage], ["Error type", report.failure.type],
@@ -93,8 +106,11 @@ function render(name, report, preview) {
   }
   panel.append(section("Hardware", [
     ["Tested device", devices.join(", ") || (plan.suite === "NormieBench" ? "CPU" : null)],
-    ["Engine-reported GPU", run.gpu_info || null],
+    ["Engine-reported GPU", Object.values(inventory).map(device=>device.name).join(", ") || run.gpu_info || null],
+    ["Engine-reported GPU memory", Object.entries(inventory).map(([key,device])=>
+      key+" · "+measured(device.memory_mib/1024,"GiB")).join(", ") || null],
     ["CPU", hw.cpu], ["Logical CPU count", hw.logical_cpus],
+    ["Physical cores", hw.physical_cores],
     ["System memory", hw.memory_kib ? measured(hw.memory_kib / 1048576,"GiB") : null],
     ["Operating system", hw.os], ["Kernel", hw.kernel], ["Architecture", hw.arch],
   ]));

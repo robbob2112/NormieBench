@@ -24,6 +24,10 @@ TUNING = {
     "-ngl": "gpu-layers", "-lm": "model-load-mode",
 }
 DEVICE = re.compile(r"(?:CUDA|Vulkan|ROCm|HIP|SYCL|Metal)[0-9]+", re.I)
+DEVICE_MEMORY = re.compile(
+    rf"^\s*({DEVICE.pattern}):\s+(.+?)\s+\((\d+) MiB, \d+ MiB free\)\s*$",
+    re.IGNORECASE | re.MULTILINE,
+)
 SYCL_TUNING = {"GGML_SYCL_ENABLE_GRAPH", "GGML_SYCL_ENABLE_XMX"}
 REPORT_ROW_FIELDS = (
     "build_commit", "build_number", "gpu_info", "backends", "model_type", "model_size",
@@ -302,11 +306,15 @@ def run(settings, approved):
     devices = approved["requested_devices"]
     libraries = approved["library_dirs"]
     tuning = approved.get("tuning_environment", {})
+    inventory = {}
     if devices:
         found = execute(approved["device_command"], 30, libraries, tuning)
-        available = set(re.findall(DEVICE, found.stdout + found.stderr))
+        listing = found.stdout + "\n" + found.stderr
+        available = set(DEVICE.findall(listing))
         if not set(devices) <= available:
             raise ValueError("The engine did not discover all approved GPUs")
+        inventory = {device: {"name":name, "memory_mib":int(memory)}
+                     for device, name, memory in DEVICE_MEMORY.findall(listing) if device in devices}
     execute(approved["warmup_command"], 1200, libraries, tuning)
     stdout, evidence = measured(approved["measured_command"], libraries, devices, tuning)
     rows = json.loads(stdout)
@@ -318,7 +326,8 @@ def run(settings, approved):
         verify_devices(rows, devices)
         result = scores(rows, bool(devices))
     workloads = [{key: row[key] for key in REPORT_ROW_FIELDS if key in row} for row in rows]
-    return {"workloads": workloads, "scores": result, "gpu_activity_by_pci": evidence}
+    return {"workloads": workloads, "scores": result, "gpu_activity_by_pci": evidence,
+            "device_inventory": inventory}
 
 
 def save(directory, report):
@@ -345,10 +354,15 @@ def hardware_summary():
         model = re.search(r"^model name\s*:\s*(.+)$", cpuinfo, re.MULTILINE)
         if model:
             hardware["cpu"] = model.group(1).strip()
+        cores = set(re.findall(r"^physical id\s*:\s*(\d+).*?^core id\s*:\s*(\d+)",
+                              cpuinfo, re.MULTILINE | re.DOTALL))
+        if cores:
+            hardware["physical_cores"] = len(cores)
         memory = Path("/proc/meminfo").read_text(encoding="utf-8")
         total = re.search(r"^MemTotal:\s+(\d+) kB", memory, re.MULTILINE)
         if total:
             hardware["memory_kib"] = int(total.group(1))
+        hardware["os"] = platform.freedesktop_os_release().get("PRETTY_NAME", hardware["os"])
     except OSError:
         if platform.processor():
             hardware["cpu"] = platform.processor()

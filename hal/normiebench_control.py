@@ -89,10 +89,17 @@ def gpus():
 
 
 def vulkan_devices():
-    mapping = ROOT / "engines/vulkan-devices.json"
-    if not VULKAN_ENGINE.is_file() or not mapping.is_file():
+    probe = VULKAN_ENGINE.with_name("device-pci")
+    if not VULKAN_ENGINE.is_file() or not probe.is_file():
         return {}
-    return json.loads(mapping.read_text(encoding="utf-8"))
+    try:
+        output = subprocess.run(isolated_worker() + [
+            "--setenv", "LD_LIBRARY_PATH", str(probe.parent), str(probe)
+        ], capture_output=True, check=True, text=True, timeout=6).stdout
+    except (OSError, subprocess.SubprocessError):
+        return {}
+    return dict((address, name) for name, address in
+                re.findall(r"^(Vulkan\d+) ([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7])$", output, re.MULTILINE))
 
 
 def settings(data, available_models, available_gpus):
@@ -120,14 +127,18 @@ def settings(data, available_models, available_gpus):
                               threads=count, flag=flags, library_dir=libraries)
 
 
+def isolated_worker():
+    return ["/usr/sbin/runuser", "-u", "codex", "--", "/usr/bin/bwrap", "--unshare-net",
+            "--unshare-pid", "--die-with-parent", "--new-session", "--clearenv",
+            "--setenv", "PATH", "/usr/bin:/bin", "--ro-bind", "/", "/",
+            "--tmpfs", "/run", "--tmpfs", "/tmp", "--tmpfs", "/home", "--tmpfs", "/root",
+            "--tmpfs", "/var", "--dev", "/dev", "--dev-bind", "/dev/dri", "/dev/dri", "--proc", "/proc"]
+
+
 def sandbox(selected, fingerprint):
-    command = ["/usr/sbin/runuser", "-u", "codex", "--", "/usr/bin/bwrap", "--unshare-net",
-               "--unshare-pid", "--die-with-parent", "--new-session", "--clearenv",
-               "--setenv", "PATH", "/usr/bin:/bin", "--ro-bind", "/", "/",
-               "--tmpfs", "/run", "--tmpfs", "/tmp", "--tmpfs", "/home", "--tmpfs", "/root",
-               "--tmpfs", "/var", "--dev", "/dev", "--dev-bind", "/dev/dri", "/dev/dri",
-               "--proc", "/proc", "--bind", str(REPORTS), str(REPORTS),
-               "--chdir", str(ROOT), "/usr/bin/python3", str(ROOT / "runner/normiebench.py"),
+    command = isolated_worker() + [
+               "--bind", str(REPORTS), str(REPORTS), "--chdir", str(ROOT),
+               "/usr/bin/python3", str(ROOT / "runner/normiebench.py"),
                "--engine", str(selected.engine), "--model", str(selected.model),
                "--threads", str(selected.threads), "--reports", str(REPORTS),
                "--approved-plan", fingerprint, "--split-mode", selected.split_mode]
@@ -175,7 +186,8 @@ def dispatch(data, controller):
                        reverse=True)
         return {"models": sorted(available_models), "gpus": current_gpus,
                 "model_files": {name: path.resolve().name for name, path in available_models.items()},
-                "backends": ["sycl", "cpu", *(["vulkan"] if vulkan_devices() else [])],
+                "backends": ["sycl", "cpu", *(["vulkan"] if any(
+                    "vulkan" in gpu["engine_ids"] for gpu in current_gpus) else [])],
                 "runnable_standard_suites": evalplus_local.runnable_suites() if EVALPLUS.is_file() else [],
                 "normiebench_defaults": {"threads":threads, "batch":engine["batch"],
                                          "microbatch":engine["micro_batch"], "flash":"off", "kv":"f16"},
