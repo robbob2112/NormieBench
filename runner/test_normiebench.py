@@ -53,6 +53,15 @@ class BenchTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             runner.scores(rows, False)
 
+    def test_known_hal_sycl_tuning_is_explicit(self):
+        settings = argparse.Namespace(threads=4, gpu=["SYCL0"],
+            flag=["GGML_SYCL_ENABLE_GRAPH=1", "GGML_SYCL_ENABLE_XMX=0"])
+        _, environment = runner.tuning_values(settings, True)
+        self.assertEqual(environment, {"GGML_SYCL_ENABLE_GRAPH": "1", "GGML_SYCL_ENABLE_XMX": "0"})
+        settings.gpu = ["Vulkan0"]
+        with self.assertRaises(ValueError):
+            runner.tuning_values(settings, True)
+
     def test_failures_never_export_raw_diagnostics(self):
         failure = {"status": "failed", "runner": "NormieBench Python",
                    "failure": {"stage": "benchmark", "type": "RuntimeError"},

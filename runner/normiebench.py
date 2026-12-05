@@ -21,6 +21,7 @@ TUNING = {
     "-ngl": "gpu-layers", "-lm": "model-load-mode",
 }
 DEVICE = re.compile(r"(?:CUDA|Vulkan|ROCm|HIP|SYCL|Metal)[0-9]+", re.I)
+SYCL_TUNING = {"GGML_SYCL_ENABLE_GRAPH", "GGML_SYCL_ENABLE_XMX"}
 
 
 def digest(path):
@@ -101,18 +102,19 @@ def scores(rows, accelerated):
     }
 
 
-def engine_env(library_dirs=()):
+def engine_env(library_dirs=(), tuning=None):
     system = ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "TMPDIR")
     env = {key: os.environ[key] for key in system if key in os.environ}
     if library_dirs:
         key = "PATH" if os.name == "nt" else "LD_LIBRARY_PATH"
         env[key] = os.pathsep.join([*library_dirs, *([env[key]] if key in env else [])])
-    return env
+    return env | (tuning or {})
 
 
-def execute(command, timeout, library_dirs):
+def execute(command, timeout, library_dirs, tuning=None):
     completed = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True,
-                               encoding="utf-8", errors="replace", timeout=timeout, env=engine_env(library_dirs))
+                               encoding="utf-8", errors="replace", timeout=timeout,
+                               env=engine_env(library_dirs, tuning))
     if completed.returncode:
         error = RuntimeError(f"Benchmark engine exited with status {completed.returncode}")
         error.local_stderr = completed.stderr[-12000:]
@@ -146,14 +148,14 @@ def drm_samples(pid):
     return samples
 
 
-def measured(command, library_dirs, observe):
+def measured(command, library_dirs, observe, tuning):
     if not observe or not sys.platform.startswith("linux"):
-        return execute(command, 21600, library_dirs).stdout, {}
+        return execute(command, 21600, library_dirs, tuning).stdout, {}
     stop = threading.Event()
     evidence = {}
     with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE, encoding="utf-8", errors="replace",
-                          env=engine_env(library_dirs)) as process:
+                          env=engine_env(library_dirs, tuning)) as process:
         def observe_devices():
             while not stop.is_set():
                 for pci, sample in drm_samples(process.pid).items():
@@ -209,8 +211,15 @@ def tuning_values(settings, accelerated):
         "-b": str(PROFILE["engine"]["batch"]), "-ub": str(PROFILE["engine"]["micro_batch"]),
         "-ctk": "f16", "-ctv": "f16", "-fa": "off", "-lm": "mmap",
     }
+    environment = {}
     for item in settings.flag:
         name, separator, value = item.partition("=")
+        if name in SYCL_TUNING:
+            if not separator or value not in {"0", "1"} or not any(
+                    gpu.lower().startswith("sycl") for gpu in settings.gpu):
+                raise ValueError("SYCL graph/XMX tuning requires a SYCL device and a 0 or 1 value")
+            environment[name] = value
+            continue
         if name not in TUNING or not separator or not re.fullmatch(r"[A-Za-z0-9_.-]+", value):
             raise ValueError("Unsupported engine flag or value")
         if name in {"-ngl", "-t", "-b", "-ub"} and (
@@ -220,7 +229,9 @@ def tuning_values(settings, accelerated):
         values[name] = value
     if (int(values["-ngl"]) > 0) != accelerated:
         raise ValueError("GPU layers must agree with the selected devices")
-    return values
+    if int(values["-ub"]) > int(values["-b"]):
+        raise ValueError("Micro-batch cannot exceed batch")
+    return values, environment
 
 
 def plan(settings):
@@ -239,7 +250,7 @@ def plan(settings):
     split = settings.split or "1/1"
     if len(devices) == 2 and not re.fullmatch(r"[1-9][0-9]{0,2}/[1-9][0-9]{0,2}", split):
         raise ValueError("Use two positive integer split weights, such as 1/1")
-    values = tuning_values(settings, bool(devices))
+    values, environment = tuning_values(settings, bool(devices))
     device_args = ["-dev", "/".join(devices) if devices else "none"]
     if len(devices) == 2:
         device_args.extend(("-sm", settings.split_mode, "-ts", split))
@@ -260,6 +271,7 @@ def plan(settings):
         "repetitions": PROFILE["repetitions"], "score_definition": PROFILE["score"],
         "device_command": [str(engine), "--list-devices"] if devices else None,
         "warmup_command": command + warmup_args, "measured_command": command + measured_args(),
+        **({"tuning_environment": environment} if environment else {}),
     }
 
 
@@ -279,18 +291,19 @@ def run(settings, approved):
         raise ValueError("Engine or model changed after approval")
     devices = approved["requested_devices"]
     libraries = approved["library_dirs"]
+    tuning = approved.get("tuning_environment", {})
     if devices:
-        found = execute(approved["device_command"], 30, libraries)
+        found = execute(approved["device_command"], 30, libraries, tuning)
         available = set(re.findall(DEVICE, found.stdout + found.stderr))
         if not set(devices) <= available:
             raise ValueError("The engine did not discover all approved GPUs")
-    execute(approved["warmup_command"], 1200, libraries)
-    stdout, evidence = measured(approved["measured_command"], libraries, devices)
+    execute(approved["warmup_command"], 1200, libraries, tuning)
+    stdout, evidence = measured(approved["measured_command"], libraries, devices, tuning)
     rows = json.loads(stdout)
     verify_devices(rows, devices)
     result = scores(rows, bool(devices))
     if not result["stable"]:
-        stdout, evidence = measured(approved["measured_command"], libraries, devices)
+        stdout, evidence = measured(approved["measured_command"], libraries, devices, tuning)
         rows = json.loads(stdout)
         verify_devices(rows, devices)
         result = scores(rows, bool(devices))
