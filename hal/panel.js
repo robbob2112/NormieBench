@@ -17,6 +17,17 @@ function invalidate() {
   nb("run").disabled = true;
   nb("plan").hidden = true;
 }
+function updateQueueGpus(gpus) {
+  const legacy = document.getElementById("gpu");
+  if (!legacy) return;
+  const discovered = new Map(gpus.map(gpu => [gpu.id, gpu]));
+  for (const [value, pci] of [["b65", "0000:04:00.0"], ["b65-1", "0000:09:00.0"]]) {
+    const option = Array.from(legacy.options).find(item => item.value === value);
+    const found = discovered.get(pci);
+    if (option && found) option.text = [found.model, found.id].join(" · ");
+    if (option) option.disabled = !found;
+  }
+}
 async function refresh() {
   try {
     const state = await request({op: "normiebench-state"});
@@ -30,16 +41,7 @@ async function refresh() {
       option.disabled = !gpu.engine_id;
       return option;
     }));
-    const legacy = document.getElementById("gpu");
-    if (legacy) {
-      const byId = new Map(state.gpus.map(gpu => [gpu.id, gpu]));
-      for (const [value, pci] of [["b65","0000:04:00.0"], ["b65-1","0000:09:00.0"]]) {
-        const option = Array.from(legacy.options).find(item => item.value === value);
-        const found = byId.get(pci);
-        if (option && found) option.text = [found.model, found.id].join(" · ");
-        if (option) option.disabled = !found;
-      }
-    }
+    updateQueueGpus(state.gpus);
     nb("reports").replaceChildren(...state.reports.map(name => {
       const li = document.createElement("li"), button = document.createElement("button");
       button.type = "button";
@@ -95,4 +97,8 @@ nb("run").onclick = async () => {
 };
 if (location.hash === "#normiebench") nb("suite").value = "normiebench";
 nb("suite").onchange();
+if (nb("suite").value !== "normiebench") {
+  request({op:"normiebench-gpus"}).then(result => updateQueueGpus(result.gpus))
+    .catch(error => setStatus(error.message));
+}
 })();

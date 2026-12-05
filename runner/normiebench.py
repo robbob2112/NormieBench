@@ -9,6 +9,8 @@ import re
 from statistics import median
 import subprocess
 import sys
+import tempfile
+import threading
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -118,6 +120,68 @@ def execute(command, timeout, library_dirs):
     return completed
 
 
+def drm_samples(pid):
+    """Read per-process device evidence where the Linux DRM driver exposes it."""
+    samples = {}
+    directory = Path("/proc") / str(pid) / "fdinfo"
+    try:
+        entries = list(directory.iterdir())
+    except OSError:
+        return samples
+    for entry in entries:
+        try:
+            content = entry.read_text()
+        except OSError:
+            continue
+        pci = re.search(r"^drm-pdev:\s+(\S+)", content, re.M)
+        if not pci:
+            continue
+        device = samples.setdefault(pci[1], {"resident_vram_kib": 0, "engine_counters": {}})
+        resident = re.findall(r"^drm-resident-vram\d*:\s+(\d+) KiB$", content, re.M)
+        device["resident_vram_kib"] += sum(int(value) for value in resident)
+        client = re.search(r"^drm-client-id:\s+(\S+)", content, re.M)
+        for name, value in re.findall(r"^(drm-(?:engine|cycles)-[^:]+):\s+(\d+)", content, re.M):
+            key = f"{client[1] if client else entry.name}/{name}"
+            device["engine_counters"][key] = int(value)
+    return samples
+
+
+def measured(command, library_dirs, observe):
+    if not observe or not sys.platform.startswith("linux"):
+        return execute(command, 21600, library_dirs).stdout, {}
+    stop = threading.Event()
+    evidence = {}
+    with subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE, encoding="utf-8", errors="replace",
+                          env=engine_env(library_dirs)) as process:
+        def observe_devices():
+            while not stop.is_set():
+                for pci, sample in drm_samples(process.pid).items():
+                    record = evidence.setdefault(pci, {"peak_resident_vram_kib": 0, "engine_counters": {}})
+                    record["peak_resident_vram_kib"] = max(
+                        record["peak_resident_vram_kib"], sample["resident_vram_kib"])
+                    for key, value in sample["engine_counters"].items():
+                        record["engine_counters"][key] = max(value, record["engine_counters"].get(key, 0))
+                stop.wait(0.2)
+
+        monitor = threading.Thread(target=observe_devices, daemon=True)
+        monitor.start()
+        try:
+            stdout, stderr = process.communicate(timeout=21600)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+            raise
+        finally:
+            stop.set()
+            monitor.join()
+        if process.returncode:
+            error = RuntimeError(f"Benchmark engine exited with status {process.returncode}")
+            error.local_stderr = stderr[-12000:]
+            raise error
+    return stdout, evidence
+
+
 def model_identity(model):
     parts = [model]
     match = re.fullmatch(r"(.+)-(\d{5})-of-(\d{5})\.gguf", model.name, re.I)
@@ -221,25 +285,31 @@ def run(settings, approved):
         if not set(devices) <= available:
             raise ValueError("The engine did not discover all approved GPUs")
     execute(approved["warmup_command"], 1200, libraries)
-    measured = execute(approved["measured_command"], 21600, libraries)
-    rows = json.loads(measured.stdout)
+    stdout, evidence = measured(approved["measured_command"], libraries, devices)
+    rows = json.loads(stdout)
     verify_devices(rows, devices)
     result = scores(rows, bool(devices))
     if not result["stable"]:
-        measured = execute(approved["measured_command"], 21600, libraries)
-        rows = json.loads(measured.stdout)
+        stdout, evidence = measured(approved["measured_command"], libraries, devices)
+        rows = json.loads(stdout)
         verify_devices(rows, devices)
         result = scores(rows, bool(devices))
-    return {"workloads": rows, "scores": result}
+    return {"workloads": rows, "scores": result, "gpu_activity_by_pci": evidence}
 
 
 def save(directory, report):
     directory.mkdir(parents=True, exist_ok=True)
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     file = directory / f"normiebench-{timestamp}-{uuid4().hex[:10]}.json"
-    with file.open("x", encoding="utf-8") as output:
-        json.dump(report, output, indent=2, allow_nan=False)
-        output.write("\n")
+    descriptor, temp_name = tempfile.mkstemp(dir=directory, prefix=".normiebench-")
+    temporary = Path(temp_name)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as output:
+            json.dump(report, output, indent=2, allow_nan=False)
+            output.write("\n")
+        temporary.replace(file)
+    finally:
+        temporary.unlink(missing_ok=True)
     return file
 
 

@@ -111,6 +111,8 @@ def dispatch(data, controller):
             raise ValueError("Invalid report file")
         return {"report": json.loads(path.read_text(encoding="utf-8"))}
     current_gpus = gpus()
+    if operation == "normiebench-gpus":
+        return {"gpus": current_gpus}
     available_models = models(controller)
     if operation == "normiebench-state":
         files = sorted((path.name for path in REPORTS.glob("normiebench-*.json") if REPORT.fullmatch(path.name)),

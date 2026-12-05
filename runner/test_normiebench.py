@@ -1,9 +1,9 @@
 import argparse
-import io
+import json
 import pathlib
 import tempfile
 import unittest
-from contextlib import redirect_stdout, redirect_stderr
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import normiebench as runner
@@ -61,6 +61,22 @@ class BenchTests(unittest.TestCase):
             "type": "crash", "runner": "NormieBench Python",
             "stage": "benchmark", "error_type": "RuntimeError"
         })
+
+    def test_local_run_and_atomic_report(self):
+        approved = {"requested_devices": [], "library_dirs": [],
+                    "warmup_command": ["engine", "warmup"],
+                    "measured_command": ["engine", "measure"]}
+        output = SimpleNamespace(stdout=json.dumps(self.sample_rows()))
+        with patch.object(runner, "plan", return_value=approved), \
+                patch.object(runner, "execute", return_value=output) as engine:
+            report = runner.run(None, approved)
+        self.assertEqual(engine.call_count, 2)
+        self.assertEqual(report["scores"]["score"], 1000)
+        with tempfile.TemporaryDirectory() as folder:
+            directory = pathlib.Path(folder)
+            path = runner.save(directory, report)
+            self.assertEqual(json.loads(path.read_text())["scores"]["score"], 1000)
+            self.assertEqual(list(directory.iterdir()), [path])
 
 
 if __name__ == "__main__":
