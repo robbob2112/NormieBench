@@ -21,6 +21,15 @@ const model = by("model");
 const form = by("create");
 const knobs = ["threads","batch","microbatch","flash","kv","sycl_graph","sycl_xmx"];
 const evalKnobs = ["threads","batch","microbatch","flash","kv","context","temperature","seed","max_tokens"];
+const numericChoices = {
+  threads: [[1,2,4,6,8,12,16,20,24,32,48,64,96,128], 1, 128],
+  batch: [[32,64,128,256,512,768,1024,1536,2048,4096], 1, 2048],
+  microbatch: [[32,64,128,256,512,768,1024,1536,2048], 1, 1024],
+  context: [[2048,4096,8192,12288,16384,24576,32768], 2048, 32768],
+  temperature: [[0,0.1,0.2,0.4,0.6,0.7,0.8,1], 0, 1],
+  seed: [[0,1,42,123,1234,12345], 0, 2147483647],
+  max_tokens: [[128,256,512,1024,2048,4096,8192,16384], 1, 16384],
+};
 const pci = {"b65":"0000:04:00.0", "b65-1":"0000:09:00.0"};
 const gpuAddress = value => pci[value] || (value?.startsWith("normie-pci:") ? value.slice(11) : null);
 const gpuOption = address => Object.keys(pci).find(key=>pci[key]===address) || "normie-pci:"+address;
@@ -31,6 +40,36 @@ let requestFingerprint = null;
 let previewModel = null;
 let previewKind = null;
 const isEval = () => (catalog?.runnable_standard_suites||[]).includes(suite.value);
+
+function numericBounds(key, coding) {
+  const [, minimum, maximum] = numericChoices[key];
+  return [minimum, !coding && knobs.includes(key) ? 65536 : maximum];
+}
+
+function numericValue(key, raw, coding) {
+  const [minimum, maximum] = numericBounds(key, coding);
+  const value = Number(raw);
+  return /^\d+(?:\.\d+)?$/.test(String(raw)) && value >= minimum && value <= maximum &&
+    (key === "temperature" || Number.isInteger(value)) ? value : null;
+}
+
+function showTuningChoices(coding) {
+  const defaults = coding ? catalog?.coding_defaults : catalog?.normiebench_defaults;
+  for (const [key, [choices]] of Object.entries(numericChoices)) {
+    const field = by("normie-knob-"+key);
+    const current = numericValue(key, field.value, coding);
+    const fallback = defaults?.[key];
+    const values = new Set(choices.filter(value => numericValue(key, value, coding) !== null));
+    if (current !== null) values.add(current);
+    field.replaceChildren(new Option(fallback === undefined ? "Default" : "Default ("+fallback+")", ""),
+      ...Array.from(values).sort((a,b)=>a-b).map(value=>new Option(String(value),String(value))));
+    if (current !== null) field.value = String(current);
+  }
+  for (const key of ["kv", "flash"]) {
+    const fallback = defaults?.[key];
+    by("normie-knob-"+key).options[0].text = fallback === undefined ? "Default" : "Default ("+fallback+")";
+  }
+}
 
 async function request(data) {
   const response = await fetch("/llama/benchmark-control/api", {
@@ -76,10 +115,9 @@ function selection() {
     split_mode:by("normie-mode").value, flags:preferences()
   };
   if (isEval()) {
-    const numeric = new Set(["threads","batch","microbatch","context","temperature","seed","max_tokens"]);
     const pairs=evalKnobs.flatMap(key=>{
       const value=by("normie-knob-"+key).value;
-      return value ? [[key,numeric.has(key)?Number(value):value]] : [];
+      return value ? [[key,Object.hasOwn(numericChoices,key)?Number(value):value]] : [];
     });
     return {...data,suite:suite.value,flags:[],tuning:Object.fromEntries(pairs)};
   }
@@ -161,6 +199,7 @@ function sharedChoices() {
   if (!backend.value || backend.selectedOptions[0]?.disabled) {
     backend.value=Array.from(backend.options).find(option=>!option.disabled)?.value||"";
   }
+  showTuningChoices(evalRun);
   by("normie-split-row").hidden=gpu.value!=="both";
   by("normie-split").disabled=gpu.value!=="both";
   by("normie-mode").disabled=gpu.value!=="both";
@@ -280,14 +319,12 @@ function genericImport(data) {
     if(!(coding ? evalKnobs : knobs).includes(key)) return false;
     if(!target || target.disabled || !["string","number","boolean"].includes(typeof value))return false;
     const normalized=typeof value==="boolean"?(value?"on":"off"):String(value);
-    if(target.tagName==="SELECT")return choose(target,normalized);
-    if(!/^\d+(?:\.\d+)?$/.test(normalized)||!Number.isFinite(Number(normalized)))return false;
-    const previous=target.value;
-    target.value=normalized;
-    if(!target.value||!target.validity.valid) {
-      target.value=previous;
-      return false;
-    }
+    if(!Object.hasOwn(numericChoices,key)) return choose(target,normalized);
+    const imported = numericValue(key, normalized, coding);
+    if(imported === null) return false;
+    const text = String(imported);
+    if(!Array.from(target.options).some(option=>option.value===text)) target.add(new Option(text+" (imported)",text));
+    target.value=text;
     return true;
   }
   for(const key of [...knobs,"context","temperature","seed","max_tokens"]) apply(key,value=>tuning(key,value));

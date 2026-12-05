@@ -11,3 +11,5 @@
 - Added local JSON import for compatible settings and a list of fields each suite skips. Report imports never run the workload automatically.
 - Added a Vulkan backend with an explicit device mapping. HAL built its engine from llama.cpp revision `31953bc` with RPC and curl disabled using the signed Oracle SPIR-V headers.
 - Added loopback-only model generation and isolated local graders for coding suites. Suite readiness depends on locally verified prerequisites.
+- Added a readable HAL report with the measurements, hardware and run settings, and a byte-for-byte preview of the optional outgoing telemetry.
+- Restored dropdown tuning controls. Default labels show the settings from the selected local suite, and valid JSON imports can add options beyond the presets.

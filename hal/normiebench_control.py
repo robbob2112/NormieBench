@@ -26,6 +26,8 @@ LIBRARIES = tuple(map(Path, (
 ARC = {"0000:04:00.0": "SYCL0", "0000:09:00.0": "SYCL1"}
 REPORT = re.compile(r"normiebench-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{10}\.json")
 EVALPLUS = Path("/scratch/b65-model-testing/standardized/evalplus/bin/python")
+CODING_DEFAULTS = {"batch": 512, "microbatch": 256, "context": 8192, "temperature": 0,
+                   "seed": 42, "max_tokens": 1024, "flash": "on", "kv": "f16"}
 LOCK = threading.Lock()
 PROCESS = None
 GROUP = None
@@ -110,8 +112,7 @@ def settings(data, available_models, available_gpus):
     flags = data.get("flags", [])
     if not isinstance(flags, list) or len(flags) > 12 or not all(isinstance(flag, str) for flag in flags):
         raise ValueError("Enter one supported flag per line")
-    cores = subprocess.check_output(["/usr/bin/lscpu", "-p=CORE,SOCKET"], text=True, timeout=3)
-    count = len({line for line in cores.splitlines() if line and not line.startswith("#")})
+    count = physical_cores()
     engine = VULKAN_ENGINE if backend == "vulkan" else ENGINE
     libraries = (engine.parent,) if backend == "vulkan" else LIBRARIES
     return argparse.Namespace(engine=engine, model=model, gpu=[discovered[pci] for pci in selected],
@@ -166,12 +167,19 @@ def dispatch(data, controller):
     if operation == "normiebench-state":
         import_path(ROOT / "runner")
         import evalplus_local
+        from normiebench import PROFILE
+
+        threads = physical_cores()
+        engine = PROFILE["engine"]
         files = sorted((path.name for path in REPORTS.glob("normiebench-*.json") if REPORT.fullmatch(path.name)),
                        reverse=True)
         return {"models": sorted(available_models), "gpus": current_gpus,
                 "model_files": {name: path.resolve().name for name, path in available_models.items()},
                 "backends": ["sycl", "cpu", *(["vulkan"] if vulkan_devices() else [])],
                 "runnable_standard_suites": evalplus_local.runnable_suites() if EVALPLUS.is_file() else [],
+                "normiebench_defaults": {"threads":threads, "batch":engine["batch"],
+                                         "microbatch":engine["micro_batch"], "flash":"off", "kv":"f16"},
+                "coding_defaults": dict(CODING_DEFAULTS, threads=threads),
                 "reports": files[:100], "active": active()}
     if operation in {"normiebench-standard-preview", "normiebench-standard-run"}:
         return standard_dispatch(data, available_models, current_gpus, controller)
@@ -212,6 +220,11 @@ def active():
     return bool((GROUP and GROUP.is_alive()) or (PROCESS and PROCESS.poll() is None))
 
 
+def physical_cores():
+    cores = subprocess.check_output(["/usr/bin/lscpu", "-p=CORE,SOCKET"], text=True, timeout=3)
+    return len({line for line in cores.splitlines() if line and not line.startswith("#")})
+
+
 def launch(selected, fingerprint, mode):
     with (REPORTS / "last-run.log").open(mode, encoding="utf-8") as log:
         return subprocess.Popen(sandbox(selected, fingerprint), stdout=log, stderr=subprocess.STDOUT,
@@ -239,8 +252,7 @@ def standard_dispatch(data, available_models, current_gpus, controller):
     limits = {"threads": (1, 128), "batch": (1, 2048), "microbatch": (1, 1024),
               "context": (2048, 32768), "temperature": (0, 1), "seed": (0, 2**31-1),
               "max_tokens": (1, 16384)}
-    defaults = {"threads": selected.threads, "batch": 512, "microbatch": 256,
-                "context": 8192, "temperature": 0, "seed": 42, "max_tokens":1024, "flash":"on", "kv":"f16"}
+    defaults = dict(CODING_DEFAULTS, threads=selected.threads)
     if not isinstance(tune, dict) or any(key not in defaults for key in tune):
         raise ValueError("Unsupported coding suite tuning")
     for key, value in tune.items():
