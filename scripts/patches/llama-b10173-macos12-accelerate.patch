@@ -1,0 +1,26 @@
+diff --git a/ggml/src/ggml-blas/CMakeLists.txt b/ggml/src/ggml-blas/CMakeLists.txt
+index d5920425..46182cf3 100644
+--- a/ggml/src/ggml-blas/CMakeLists.txt
++++ b/ggml/src/ggml-blas/CMakeLists.txt
+@@ -16,8 +16,6 @@ if (BLAS_FOUND)
+                             )
+ 
+     if (${GGML_BLAS_VENDOR} MATCHES "Apple")
+-        add_compile_definitions(ACCELERATE_NEW_LAPACK)
+-        add_compile_definitions(ACCELERATE_LAPACK_ILP64)
+         add_compile_definitions(GGML_BLAS_USE_ACCELERATE)
+     elseif ("${BLAS_INCLUDE_DIRS}" STREQUAL "")
+         # BLAS_INCLUDE_DIRS is missing in FindBLAS.cmake.
+diff --git a/ggml/src/ggml-cpu/CMakeLists.txt b/ggml/src/ggml-cpu/CMakeLists.txt
+index 67897fde..99052408 100644
+--- a/ggml/src/ggml-cpu/CMakeLists.txt
++++ b/ggml/src/ggml-cpu/CMakeLists.txt
+@@ -63,8 +63,6 @@ function(ggml_add_cpu_backend_variant_impl tag_name)
+             message(STATUS "Accelerate framework found")
+ 
+             target_compile_definitions(${GGML_CPU_NAME} PRIVATE GGML_USE_ACCELERATE)
+-            target_compile_definitions(${GGML_CPU_NAME} PRIVATE ACCELERATE_NEW_LAPACK)
+-            target_compile_definitions(${GGML_CPU_NAME} PRIVATE ACCELERATE_LAPACK_ILP64)
+ 
+             target_link_libraries(${GGML_CPU_NAME} PRIVATE ${ACCELERATE_FRAMEWORK})
+         else()

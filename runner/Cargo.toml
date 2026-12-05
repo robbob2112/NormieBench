@@ -1,0 +1,38 @@
+[package]
+name = "normiebench"
+version = "7.0.0-alpha.1"
+edition = "2021"
+license = "MIT"
+description = "Small, cross-platform local LLM benchmark runner"
+repository = "https://gitlab.com/brando69/normiebench"
+
+[dependencies]
+anyhow = "1.0"
+clap = { version = "4.5", features = ["derive"] }
+dirs = "6.0"
+flate2 = "1.1"
+hex = "0.4"
+# Both root sources, because each alone has a failure mode and reqwest merges
+# them into one store rather than picking one. webpki-roots alone ignores the
+# system trust store, so any machine behind a TLS-inspecting corporate proxy or
+# with AV HTTPS scanning failed every model and engine download while the
+# bootstrap succeeded. native-roots alone yields an empty store on minimal Linux
+# images that ship no ca-certificates package, which would break exactly the
+# ARM64 board audience this project targets.
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls-native-roots", "rustls-tls-webpki-roots"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+sysinfo = "0.33"
+tar = "0.4"
+uuid = { version = "1.16", features = ["v4"] }
+zip = { version = "4.0", default-features = false, features = ["deflate"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_Power", "Win32_System_SystemInformation"] }
+
+[profile.release]
+strip = true
+lto = "thin"
+codegen-units = 1
+panic = "abort"

@@ -1,0 +1,24 @@
+/*
+  Strict-Transport-Security: max-age=31536000; includeSubDomains; preload
+  X-Content-Type-Options: nosniff
+  X-Permitted-Cross-Domain-Policies: none
+  Referrer-Policy: no-referrer
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Resource-Policy: same-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=(), payment=(), usb=()
+  Content-Security-Policy: default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'sha256-AE73rQ9PfYPtpUAG4+tPhDxFBhbURFwNPOBNXSVqH3o='; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
+
+https://normiebench.pages.dev/*
+  X-Robots-Tag: noindex, nofollow
+
+/downloads/*
+  Cache-Control: public, max-age=31536000, immutable
+
+# serve the bootstraps as text. pages types unknown extensions as
+# octet-stream, and ps 5.1 hands iex a byte[] for anything non-text, which it
+# then runs as code. nosniff means clients can't recover from it.
+/run.ps1
+  Content-Type: text/plain; charset=utf-8
+
+/run.sh
+  Content-Type: text/plain; charset=utf-8

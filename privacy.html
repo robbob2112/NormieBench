@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="normiebench benchmark data, diagnostics, privacy, and local-only mode.">
+  <link rel="canonical" href="https://normiebench.com/privacy"><meta property="og:title" content="normiebench / privacy"><meta property="og:description" content="normiebench benchmark data, diagnostics, privacy, and local-only mode."><meta property="og:type" content="website"><meta property="og:url" content="https://normiebench.com/privacy"><meta property="og:site_name" content="normiebench"><meta property="og:image" content="https://normiebench.com/assets/og-card.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="normiebench - the free, open-source, one-command local LLM benchmark for normal hardware"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="normiebench / privacy"><meta name="twitter:description" content="normiebench benchmark data, diagnostics, privacy, and local-only mode."><meta name="twitter:image" content="https://normiebench.com/assets/og-card.png"><link rel="icon" href="assets/favicon-32x32.png" type="image/png" sizes="32x32"><title>normiebench / privacy</title>
+  <style>
+    @font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:400 800;font-display:swap;src:url("assets/jetbrains-mono-latin.woff2") format("woff2")}
+    :root{--ink:#111;--paper:#f4f3ed;--paper-2:#efeee7;--muted:#666;--line:#171717;--soft:#d8d6cd}
+    *{box-sizing:border-box}body{margin:0;background:var(--paper);color:#333;font-family:"JetBrains Mono","Cascadia Mono","SFMono-Regular",Consolas,monospace;line-height:1.62;letter-spacing:-.01em;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+    body:before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.1;background:radial-gradient(#0003 .55px,transparent .7px) 0 0/10px 10px;mix-blend-mode:multiply}
+    .wrap{position:relative;max-width:760px;margin:auto;padding:40px 24px 80px}.back,.muted,.footer{font-size:13px;color:var(--muted)}a{color:var(--ink)}
+    h1{font-size:20px;color:var(--ink);border-bottom:2px solid var(--line);padding-bottom:12px;margin:28px 0}h2{font-size:15px;color:var(--ink);margin:28px 0 8px}
+    p,li{font-size:15px;margin:0 0 11px}ul{padding-left:22px}.footer{border-top:1px solid var(--soft);margin-top:48px;padding-top:14px}
+  </style>
+</head>
+<body><main class="wrap">
+  <a class="back" href="/">← back to normiebench</a>
+  <h1>privacy policy</h1><p class="muted">last updated: 2026-08-20</p>
+
+  <h2>public benchmark data</h2>
+  <p>A normal run automatically submits a completed result. The service stores allowlisted CPU/GPU names, approximate memory, OS and architecture, system model, core counts, GPU driver, backend and execution plan, benchmark profile, software/model identities, raw timing samples, calculated scores, stability, phase timings, and optional hardware-temperature observations so the result can be validated.</p>
+  <p>The public leaderboard API exposes the hardware description, calculated score and workload summaries, stability, phase timings, and temperature start/maximum/end summaries. It does not expose raw timing arrays, per-second temperature samples, the private machine ID, or the cross-device owner ID.</p>
+  <p>A random private machine ID is created by normiebench. It is not a vendor serial number or hardware identifier. The Worker converts it, together with the hardware description already published on the leaderboard, into a non-reversible public ID using a server-side keyed HMAC. The private ID never leaves your machine in published form and cannot be recovered from the public one. Up to ten accepted runs per machine and profile are retained publicly.</p>
+
+  <h2>private diagnostics</h2>
+  <p>Unless local-only mode is selected, a fatal native-runner error automatically submits the runner version, OS/architecture, CPU/GPU names, failure stage, and sanitized error text. Home-directory paths are redacted before submission. Diagnostics are stored separately from public results, are not displayed on the leaderboard, and are automatically deleted after 90 days.</p>
+
+  <h2>who your machine connects to</h2>
+  <p>A run contacts more than normiebench. The bootstrap and the runner download from <code>normiebench.com</code>; engine packages come from <code>github.com</code> release assets, and for Intel macOS from <code>gitlab.com</code>; the model files come from <code>huggingface.co</code>. Those hosts see your IP address, the requested file, and a <code>normiebench/&lt;version&gt;</code> user agent, and they apply their own privacy policies, which normiebench does not control. These downloads are cached, so later runs normally contact only the submission endpoint.</p>
+
+  <h2>IP addresses and infrastructure</h2>
+  <p>normiebench does not write IP addresses to its application database. Cloudflare necessarily processes connection metadata and the Worker uses the connecting address transiently for abuse rate limiting. Cloudflare may retain its own platform logs under the <a href="https://www.cloudflare.com/privacypolicy/">Cloudflare privacy policy</a>.</p>
+  <p>The website is hosted on Cloudflare Pages, results are processed by a Cloudflare Worker, and results are stored in Cloudflare D1. Source code and release CI are hosted on GitLab. The website does not load third-party fonts or analytics.</p>
+
+  <h2>local-only mode</h2>
+  <p>Set <code>NORMIEBENCH_NO_SUBMIT=1</code> before running to disable both result and diagnostic submission. Benchmarking still works and the full JSON result remains in the per-user normiebench cache. Network or submission failure never deletes the local result.</p>
+
+  <h2>removal</h2>
+  <p>To request removal, open a <strong>confidential</strong> issue in the <a href="https://gitlab.com/brando69/normiebench/-/issues">GitLab project</a> and include the private machine ID stored beside <code>last-result.json</code>. Never post the private ID publicly.</p>
+
+  <h2>contact</h2>
+  <p>Questions and removal requests can be filed at <a href="https://gitlab.com/brando69/normiebench/-/issues">gitlab.com/brando69/normiebench/-/issues</a>.</p>
+  <div class="footer">normiebench</div>
+</main></body></html>

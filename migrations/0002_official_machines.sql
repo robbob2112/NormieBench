@@ -1,0 +1,5 @@
+CREATE TABLE IF NOT EXISTS official_machines (
+  id TEXT PRIMARY KEY,
+  display_name TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

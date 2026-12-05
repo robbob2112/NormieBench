@@ -1,0 +1,733 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="The free and open-source one-click LLM benchmark for normal hardware.">
+  <meta name="theme-color" content="#f4f3ed">
+  <meta property="og:title" content="normiebench">
+  <meta property="og:description" content="A free, open-source, one-click local LLM benchmark for normal hardware.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://normiebench.com/">
+  <meta property="og:site_name" content="normiebench"><meta property="og:image" content="https://normiebench.com/assets/og-card.png"><meta property="og:image:width" content="1200"><meta property="og:image:height" content="630"><meta property="og:image:alt" content="normiebench - the free, open-source, one-command local LLM benchmark for normal hardware"><meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="normiebench"><meta name="twitter:description" content="A free, open-source, one-click local LLM benchmark for normal hardware."><meta name="twitter:image" content="https://normiebench.com/assets/og-card.png">
+  <link rel="canonical" href="https://normiebench.com/">
+  <link rel="icon" href="assets/favicon-32x32.png" type="image/png" sizes="32x32">
+  <title>normiebench</title>
+  <style>
+    @font-face{font-family:"JetBrains Mono";font-style:normal;font-weight:400 800;font-display:swap;src:url("assets/jetbrains-mono-latin.woff2") format("woff2")}
+    :root{--rule:#b0ada2;--ink:#111;--paper:#f4f3ed;--paper-2:#efeee7;--muted:#666;--line:#171717;--soft:#d8d6cd;--hover:#ebe9e1;--whitefade:#ffffff57}
+    *{box-sizing:border-box}
+    body{margin:0;background:var(--paper);color:var(--ink);font-family:"JetBrains Mono","Cascadia Mono","SFMono-Regular",Consolas,monospace;line-height:1.48;letter-spacing:-.01em;-webkit-font-smoothing:antialiased;text-rendering:optimizeLegibility}
+    body:before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.1;background:radial-gradient(#0003 .55px,transparent .7px) 0 0/10px 10px;mix-blend-mode:multiply}
+    .wrap{position:relative;max-width:1120px;margin:auto;padding:28px 24px 70px}
+    .hero{border-bottom:2px solid var(--line);padding-bottom:18px;margin-bottom:24px}
+    .hero-main{display:flex;align-items:flex-end;justify-content:space-between;gap:28px}
+    .brand{flex:1 1 490px;min-width:0}
+    .logo{margin:0;white-space:pre;overflow:hidden;font-size:16px;line-height:1.05;font-weight:800;letter-spacing:0}
+    .tagline{max-width:500px;font-size:13px;color:var(--muted);margin-top:11px}
+    .command{flex:1 1 500px;min-width:420px;border:1px solid var(--line);background:var(--whitefade)}
+    .command-head{display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line)}
+    .tabs{display:flex}.tab{padding:7px 12px;border:0;border-right:1px solid var(--line);background:transparent;font-size:12px;color:var(--muted);cursor:pointer}
+    .tab.active{color:var(--ink);background:#ffffff66;font-weight:700}
+    .paste-label{padding-right:10px;font-size:11px;color:var(--muted)}
+    button{font:inherit}.command-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:stretch}
+    .copy{border:0;border-left:1px solid var(--line);background:var(--ink);color:var(--paper);min-width:72px;padding:9px 14px;font-size:13px;font-weight:700;cursor:pointer}
+    .copy[hidden]{display:none}.command-body{display:none;padding:13px;font-size:13px;overflow-wrap:anywhere}.command-body.active{display:block}
+    .section-head{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:14px}
+    h1{font-size:17px;margin:0;text-transform:lowercase}
+    .search{font:inherit;font-size:14px;width:200px;padding:9px 11px;border:1px solid var(--line);background:#ffffff8c}
+    .comparison{border:2px solid var(--line);margin-bottom:12px;background:#ffffff57}
+    .comparison[hidden]{display:none}
+    .comparison-head{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:9px 11px;border-bottom:1px solid var(--line)}
+    .comparison-head h2{font-size:13px;margin:0;text-transform:lowercase}
+    .text-button{border:0;background:transparent;padding:2px;color:var(--muted);font-size:11px;text-decoration:underline;cursor:pointer}
+    .comparison-body{padding:11px}
+    .compare-machines{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:12px}
+    .compare-machine{display:grid;grid-template-columns:auto minmax(0,1fr) auto;align-items:center;gap:2px 8px;border:1px solid var(--line);padding:8px 9px;background:var(--paper)}
+    .compare-machine-meta{grid-column:2;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .compare-key{display:grid;place-items:center;width:21px;height:21px;border:1px solid var(--line);font-size:11px;font-weight:800}
+    .compare-key.b{background:#fff;background-image:radial-gradient(var(--ink) .9px,transparent 1px);background-size:4px 4px}
+    .compare-key.a{background:var(--ink)}
+    .compare-machine-name{font-size:12px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .remove-compare{border:0;background:transparent;font-size:15px;line-height:1;padding:2px 3px;color:var(--muted);cursor:pointer}
+    .compare-prompt{padding:7px 2px 2px;color:var(--muted);font-size:12px;text-align:center}
+    .duel-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+    .verdict{font-size:13px;line-height:1.55;margin:0 0 14px;padding:10px 12px;border-left:3px solid var(--line);background:var(--whitefade)}
+    .verdict b{font-weight:800}
+    .cmp-metric{margin-bottom:13px}.cmp-metric:last-child{margin-bottom:0}
+    .cmp-label{font-size:11px;font-weight:800;text-transform:lowercase;margin-bottom:5px}
+    .cmp-note{font-weight:400;color:var(--muted);text-transform:none}
+    .cmp-group{margin-bottom:15px}.cmp-group:last-child{margin-bottom:0}
+    .cmp-group-title{font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);border-bottom:1px solid var(--soft);padding-bottom:3px;margin-bottom:9px}
+    .cmp-row{display:grid;grid-template-columns:minmax(84px,20%) minmax(66px,auto) minmax(0,1fr);align-items:center;gap:10px;margin-bottom:3px}
+    .cmp-who{font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+    .cmp-track{height:13px;background:var(--paper-2);box-shadow:inset 0 0 0 1px var(--soft);overflow:hidden}
+    .cmp-bar{display:block;height:100%;min-width:2px;background:#fff;box-shadow:inset 0 0 0 1px var(--ink);
+      background-image:radial-gradient(var(--ink) .9px,transparent 1px);background-size:4px 4px}
+    .cmp-bar.a{background:var(--ink);background-image:none;box-shadow:none}
+    .cmp-val{font-size:12px;font-weight:400;text-align:right;color:var(--muted)}
+    .cmp-val.win{font-weight:800;color:var(--ink)}
+    .cmp-who.win{font-weight:800;color:var(--ink)}
+    .speclist{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 22px}
+    .spec{display:grid;grid-template-columns:minmax(96px,34%) minmax(0,1fr);gap:10px;align-items:baseline;padding:5px 0;border-bottom:1px solid var(--soft)}
+    .spec-key{font-size:11px;color:var(--muted)}
+    .spec-val{font-size:13px;font-weight:700;overflow-wrap:anywhere}
+    .duel{border:1px solid var(--line);padding:9px;background:var(--whitefade)}
+    .duel-head,.duel-values{display:flex;align-items:baseline;justify-content:space-between;gap:10px}
+    .duel-name{font-size:11px;font-weight:800;text-transform:lowercase}
+    .duel-outcome{font-size:10px;color:var(--muted);text-align:right}
+    .duel-track{position:relative;height:15px;margin:8px 0 6px;background:var(--soft);overflow:hidden}
+    .duel-bar{position:absolute;inset-block:0;left:0}
+    .duel-bar.a{background:var(--ink)}
+    .duel-bar.b{background:repeating-linear-gradient(135deg,#8e8c84 0,#8e8c84 3px,var(--paper) 3px,var(--paper) 6px);border-right:1px solid var(--ink)}
+    .duel-values{font-size:10px;color:var(--muted)}
+    .table-shell{border:1px solid var(--line);overflow-x:auto;background:#ffffff47}
+    table{border-collapse:collapse;width:100%;table-layout:fixed}
+    th,td{padding:11px 12px;border-bottom:1px solid var(--soft);text-align:left;font-size:14px}
+    th{font-size:12px;font-weight:700;text-transform:lowercase;color:var(--muted);background:var(--paper-2);border-bottom:2px solid var(--line)}
+    th:first-child{width:38px}th:last-child{width:42%}
+    .result-row{cursor:pointer}.result-row:hover{background:var(--hover)}.result-row.comparing{box-shadow:inset 3px 0 var(--line)}.arrow{display:inline-block}.open .arrow{transform:rotate(90deg)}
+    .machine-name{font-weight:800;display:flex;align-items:center;gap:7px;min-width:0}
+    .machine-title{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+    .badge{flex:none}.machine-sub{display:block;color:var(--muted);font-size:12px;margin-top:3px}
+    .badge{display:inline-block;margin-left:7px;padding:1px 5px;border:1px solid var(--line);font-size:10px;font-weight:500;vertical-align:1px}
+    .badge.official{background:var(--ink);color:var(--paper)}
+    .panel-actions{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-top:14px}
+    .link-pick{border:1px solid var(--soft);background:transparent;padding:4px 8px;color:var(--muted);font-size:11px;cursor:pointer}
+    .link-pick:hover{border-color:var(--line);color:var(--ink)}
+    .head-tools{display:flex;align-items:center;gap:8px}
+    .mode-button{border:1px solid var(--line);background:var(--ink);color:var(--paper);padding:9px 15px;font-size:13px;font-weight:700;cursor:pointer;white-space:nowrap}
+    .mode-button[aria-pressed="true"]{background:var(--paper);color:var(--ink);box-shadow:inset 0 0 0 2px var(--line)}
+    .pick{display:inline-block;width:13px;height:13px;border:1px solid var(--line);background:var(--paper);vertical-align:-1px}
+    .pick.on{background:var(--ink);box-shadow:inset 0 0 0 2px var(--paper)}
+    .scoreline{display:grid;grid-template-columns:68px 1fr;gap:10px;align-items:center}.score{font-weight:800;font-size:16px}
+    .bartrack,.compare-track{height:8px;background:var(--soft);overflow:hidden}.barfill,.compare-fill{display:block;height:100%;background:var(--ink)}
+    .detail-row{display:none}.detail-row.show{display:table-row}.detail-row>td{padding:0}
+    .panel{padding:16px 16px 18px 38px;background:#00000008}
+    .group{margin-bottom:18px}.group:last-child{margin-bottom:0}.group-title{font-size:11px;font-weight:800;text-transform:uppercase;color:var(--muted);margin-bottom:8px;padding-bottom:4px;border-bottom:1px solid var(--line)}
+    .grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+    .box{position:relative;border:1px solid var(--line);padding:10px;min-height:74px;background:var(--whitefade)}
+    .box-label{font-size:10px;color:var(--muted);text-transform:lowercase}.box-value{font-size:14px;font-weight:700;margin-top:4px;overflow-wrap:anywhere}
+    .compare-track{height:4px;margin-top:8px}.compare-range{display:flex;justify-content:space-between;font-size:9px;color:var(--muted);margin-top:2px}
+    [data-tip]{cursor:help;padding-right:32px}[data-tip]:after{content:"?";position:absolute;right:8px;top:8px;display:grid;place-items:center;width:15px;height:15px;border:1px solid var(--muted);border-radius:50%;font-size:10px;margin:0}
+    [data-tip]:hover:before,[data-tip]:focus:before{content:attr(data-tip);position:absolute;z-index:10;right:8px;top:29px;width:max-content;max-width:min(300px,calc(100% - 16px));padding:8px 10px;background:var(--ink);color:var(--paper);font-size:11px;font-weight:400;line-height:1.45;box-shadow:0 3px 10px #0003}
+    .history{display:flex;align-items:center;gap:5px;color:var(--muted);font-size:11px}
+    .history button{border:0;background:transparent;text-decoration:underline;padding:2px;color:var(--muted);cursor:pointer}.history button.active{color:var(--ink);font-weight:800;text-decoration:none}
+    .history button.best{color:var(--ink);font-weight:800}
+    .history button.best:after{content:"*"}
+    .footer{display:flex;justify-content:space-between;gap:18px;margin-top:18px;color:var(--muted);font-size:12px;flex-wrap:wrap}
+    .footer a{color:inherit}
+    @media(max-width:1100px) and (min-width:901px){.logo{font-size:1.22vw}}
+    @media(max-width:900px){.hero-main{display:block}.brand{margin-bottom:16px}.logo{font-size:clamp(7px,calc((100vw - 30px)/27),17px)}.tagline{max-width:none}.command{width:100%;min-width:0}.grid,.duel-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.wrap{padding:20px 12px 50px}}
+    @media(max-width:600px){.section-head{align-items:flex-start;flex-direction:column}.head-tools{width:100%}.search{flex:1;min-width:0;width:auto}.compare-machines,.duel-grid{grid-template-columns:1fr}.compare-machines{gap:5px}.comparison-body{padding:8px}table,tbody{display:block;width:100%}table{table-layout:auto}thead{display:none}.result-row>td{max-width:100%}.result-row{display:block;position:relative;padding:14px 12px 15px 27px;border-bottom:2px solid var(--rule)}.machine-title{font-size:14px}.result-row>td{display:block;border:0;padding:0}.result-row>td:first-child{position:absolute;left:8px;top:13px;width:auto}.scoreline{grid-template-columns:auto minmax(0,1fr);gap:9px;margin-top:9px}.bartrack{height:10px}.detail-row{display:none}.detail-row.show{display:block}.detail-row>td{display:block;padding:0}.speclist{grid-template-columns:1fr}.grid{grid-template-columns:1fr}.panel{padding:12px 12px 14px}}
+    @media(max-width:470px){.logo{font-size:clamp(7px,calc((100vw - 26px)/27),15px)}.paste-label{display:none}.tabs{width:100%}.tab{flex:1;padding-inline:9px;text-align:center}.copy{min-width:68px;padding-inline:10px}.grid{grid-template-columns:1fr}th,td{padding:9px 7px}.scoreline{grid-template-columns:auto minmax(0,1fr)}}
+  </style>
+</head>
+<body>
+<main class="wrap">
+  <section class="hero">
+    <div class="hero-main">
+      <div class="brand">
+<pre class="logo">                   _     _               _
+ ___ ___ ___ _____|_|___| |_ ___ ___ ___| |_
+|   | . |  _|     | | -_| . | -_|   |  _|   |
+|_|_|___|_| |_|_|_|_|___|___|___|_|_|___|_|_|</pre>
+        <div class="tagline">the free and open-source one-click LLM benchmark for normal hardware.</div>
+      </div>
+      <div class="command">
+        <div class="command-head">
+          <div class="tabs" role="tablist" aria-label="Operating system">
+            <button class="tab active" type="button" role="tab" aria-selected="true" data-os="linux" data-ready="1">linux</button>
+            <button class="tab" type="button" role="tab" aria-selected="false" data-os="macos" data-ready="1">macos</button>
+            <button class="tab" type="button" role="tab" aria-selected="false" data-os="windows" data-ready="1">windows</button>
+          </div>
+          <span class="paste-label" id="pasteLabel">paste into terminal</span>
+        </div>
+        <div class="command-row">
+          <div class="command-body active" data-command="linux">curl -fsSL https://normiebench.com/run.sh | bash</div>
+          <div class="command-body" data-command="macos">curl -fsSL https://normiebench.com/run.sh | bash</div>
+          <div class="command-body" data-command="windows">irm https://normiebench.com/run.ps1 | iex</div>
+          <button class="copy" id="copy" type="button">copy</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="section-head"><h1>leaderboard</h1><div class="head-tools"><button class="mode-button" id="compareMode" type="button" aria-pressed="false">compare</button><input class="search" id="search" placeholder="search…" aria-label="Search results"></div></div>
+    <div class="comparison" id="comparison" hidden aria-live="polite"></div>
+    <div class="table-shell">
+      <table>
+        <thead><tr><th></th><th>machine</th><th>score</th></tr></thead>
+        <tbody id="results"><tr><td colspan="3" style="text-align:center;padding:24px;color:var(--muted)">loading…</td></tr></tbody>
+      </table>
+      <noscript><p style="padding:16px">JavaScript is required to load and compare leaderboard results. The benchmark commands above still work.</p></noscript>
+    </div>
+  </section>
+
+  <footer class="footer">
+    <span id="count">benchmark results</span>
+    <span><a href="about">about</a> · <a href="privacy">privacy</a> · <a href="https://gitlab.com/brando69/normiebench">gitlab</a></span>
+  </footer>
+</main>
+<script>
+const API="/results";
+const MODEL="qwen2.5-7b";
+const state={groups:[],open:new Set(),selected:new Map(),compare:[],compareMode:false,search:""};
+const el={results:document.querySelector("#results"),count:document.querySelector("#count"),search:document.querySelector("#search"),comparison:document.querySelector("#comparison")};
+const esc=value=>String(value??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const num=(value,digits=1)=>Number.isFinite(Number(value))?Number(value).toFixed(digits).replace(/\.0+$/,""):"—";
+const duration=value=>!Number.isFinite(Number(value))?"—":Number(value)>=1000?`${num(Number(value)/1000,2)} s`:`${num(value,0)} ms`;
+const runOf=result=>result.runs?.[MODEL]||Object.values(result.runs||{})[0];
+const scoreOf=result=>Number(runOf(result)?.standardScore??result.score??result.scores?.score??0);
+const scenariosOf=result=>runOf(result)?.scenarios||result.scores?.scenarios||[];
+const scenario=(result,name)=>scenariosOf(result).find(item=>item.name===name);
+const clean=value=>String(value||"").replace(/\(R\)|\(TM\)|\(C\)/gi,"").replace(/\s+/g," ").trim();
+// ~250 wpm is about 5.5 tokens/s, which turns throughput into something you
+// can actually feel
+const READING_TPS=5.5;
+// generation reads every weight once per token, so tokens/s x model bytes is
+// bandwidth the machine actually sustained. no lookup, can't be wrong.
+const MODEL_GB=4.683;
+// published bandwidth, only where it's fixed by the silicon. igpus are left out
+// on purpose - theirs depends on whatever ram was fitted. a wrong entry here
+// publishes a confidently wrong percentage, which is worse than none.
+const MEMORY_BANDWIDTH=[
+  // order matters, find() takes the first match - SUPER and Ti before the base
+  // card whose name they contain
+  [/RTX 5090/i,1792],[/RTX 5080/i,960],[/RTX 5070 Ti/i,896],
+  [/RTX 4090/i,1008],[/RTX 4080 SUPER/i,736],[/RTX 4080/i,717],
+  [/RTX 4070 Ti SUPER/i,672],[/RTX 4070 Ti/i,504],[/RTX 4070 SUPER/i,504],
+  [/RTX 4070 Laptop|RTX 4070 Mobile/i,256],[/RTX 4070/i,504],
+  [/RTX 4060 Ti/i,288],[/RTX 4060/i,272],
+  [/RTX 3090 Ti/i,1008],[/RTX 3090/i,936],[/RTX 3080 Ti/i,912],[/RTX 3080/i,760],
+  [/RTX 3070 Ti/i,608],[/RTX 3070/i,448],[/RTX 3060 Ti/i,448],[/RTX 3060/i,360],
+  [/RTX 2080 Ti/i,616],[/RTX 2080 SUPER/i,496],[/RTX 2080/i,448],[/RTX 2070/i,448],
+  [/GTX 1080 Ti/i,484],[/GTX 1080/i,320],[/GTX 1070/i,256],[/GTX 1060/i,192],
+  [/RX 7900 XTX/i,960],[/RX 7900 XT/i,800],[/RX 7800 XT/i,624],[/RX 7700 XT/i,432],
+  [/RX 7600 XT/i,288],[/RX 7600/i,288],
+  [/RX 6950 XT/i,576],[/RX 6900 XT/i,512],[/RX 6800 XT/i,512],[/RX 6800/i,512],
+  [/RX 6750 XT/i,432],[/RX 6700 XT/i,384],[/RX 6700/i,384],
+  [/RX 6650 XT/i,280],[/RX 6600 XT/i,256],[/RX 6600/i,224],[/RX 6500 XT/i,144],
+  [/Arc A770/i,560],[/Arc A750/i,512],[/Arc A580/i,512],[/Arc B580/i,456],[/Arc B570/i,380],
+  [/2x AMD FirePro D700/i,528],[/FirePro D700/i,264],[/FirePro D500/i,240],[/FirePro D300/i,160],
+  [/M1 Ultra/i,800],[/M1 Max/i,400],[/M1 Pro/i,200],
+  [/M2 Ultra/i,800],[/M2 Max/i,400],[/M2 Pro/i,200],
+  [/M3 Max/i,400],[/M3 Pro/i,150],[/M4 Max/i,410],[/M4 Pro/i,273],
+  [/M1/i,68],[/M2/i,100],[/M3/i,100],[/M4/i,120],
+];
+function sustainedBandwidth(result){
+  const tg=metricValue(result,"generation");
+  return tg>0?tg*MODEL_GB:null;
+}
+function publishedBandwidth(result){
+  // match the accelerator, or the chip name on unified apple parts
+  const name=`${clean(result.gpu)} ${clean(result.cpu)}`;
+  const hit=MEMORY_BANDWIDTH.find(([pattern])=>pattern.test(name));
+  return hit?hit[1]:null;
+}
+// over 100% isn't a fast machine, it's a wrong table entry - nothing reads
+// faster than its bus. fall back to the figure that can't be wrong.
+function bandwidthShare(result){
+  const used=sustainedBandwidth(result),spec=publishedBandwidth(result);
+  if(!used||!spec)return null;
+  const share=used/spec;
+  return share>1?null:share;
+}
+function bandwidthLine(result){
+  const used=sustainedBandwidth(result);
+  if(!used)return null;
+  const share=bandwidthShare(result);
+  if(share===null)return `${num(used,0)} GB/s sustained`;
+  return `${num(used,0)} of ${publishedBandwidth(result)} GB/s · ${num(share*100,0)}%`;
+}
+// qwen2.5 at q4_k_m. kv is f16 bytes per token: 2 (k and v) x layers x
+// kv_heads x head_dim x 2.
+const TIERS=[
+  {label:"1.5B",bytes:1.12e9,params:1.54e9,kv:28672},
+  {label:"3B",bytes:2.10e9,params:3.09e9,kv:36864},
+  {label:"7B",bytes:4.683e9,params:7.62e9,kv:57344},
+  {label:"14B",bytes:8.99e9,params:14.77e9,kv:196608},
+  {label:"32B",bytes:19.85e9,params:32.76e9,kv:262144}
+];
+const FIT_CONTEXT=4096,FIT_OVERHEAD=0.7e9;
+const tierNeeds=tier=>tier.bytes+tier.kv*FIT_CONTEXT+FIT_OVERHEAD;
+// prefill plus the first token. pp2048 measures prefill directly, tokenization
+// is microseconds. model loading is excluded.
+function ttft(result,promptTokens){
+  const pp=metricValue(result,"prompt"),tg=metricValue(result,"generation");
+  return Number.isFinite(pp)&&Number.isFinite(tg)&&pp>0&&tg>0?promptTokens/pp+1/tg:NaN;
+}
+function memoryBudget(result){
+  const hw=result.hardware||{};
+  const ram=Number(hw.ram_bytes);
+  const hasRam=Number.isFinite(ram)&&ram>0;
+  if(result.backend==="cpu")return hasRam?{bytes:ram,kind:"system memory",ram:ram}:null;
+  const vram=Number(hw.gpu_memory_bytes);
+  if(Number.isFinite(vram)&&vram>0){
+    // igpus and apple parts report a driver-set share of system ram, ~57-89%.
+    // that's the real ceiling for the gpu path, but it isn't dedicated vram -
+    // the cpu path on the same machine has more room.
+    const unified=hw.gpu_memory_unified===true||(hasRam&&vram>ram*0.4);
+    return{bytes:vram,kind:unified?"unified memory":"accelerator memory",ram:hasRam?ram:null,unified:unified};
+  }
+  // older results with no accelerator-memory field. apple silicon is always
+  // unified, so system ram is a fair stand-in.
+  if(result.backend==="metal"&&hw_arch(result)==="aarch64"&&hasRam)
+    return{bytes:ram,kind:"unified memory (estimated)",ram:ram,unified:true};
+  return null;
+}
+const hw_arch=result=>String(result.arch||"").toLowerCase();
+function feel(tps){
+  if(!Number.isFinite(tps)||tps<=0)return"—";
+  if(tps>=40)return"instant";
+  if(tps>=20)return"very fast";
+  if(tps>=10)return"comfortable";
+  if(tps>=5)return"about reading speed";
+  if(tps>=2.5)return"slow";
+  return"impractical for chat";
+}
+// generation is bandwidth bound so it scales with model bytes; prompt is
+// compute bound so it scales with parameter count. projections off the measured
+// 7b, not measurements.
+function projectTier(result,tier){
+  const run=runOf(result)||{};
+  const tg=Number(run.generationTokensPerSecond??result.scores?.generation_tokens_per_second);
+  const pp=Number(run.promptTokensPerSecond??result.scores?.prompt_tokens_per_second);
+  const base=TIERS.find(entry=>entry.label==="7B");
+  if(!Number.isFinite(tg)||!Number.isFinite(pp))return null;
+  return{tg:tg*(base.bytes/tier.bytes),pp:pp*(base.params/tier.params)};
+}
+// vendors pad these differently - "11th Gen Intel(R) Core(TM) i5-11400F @
+// 2.60GHz" vs "AMD Ryzen 7 8840U w/ Radeon 780M Graphics". strip to the part
+// number so names line up. the company name only goes when a product line
+// follows it, or an "Intel(R) N100" would end up as a bare "N100".
+function cpu(result){
+  return clean(result.cpu)
+    .replace(/^\d+(st|nd|rd|th) Gen /i,"")
+    .replace(/\((R|TM|C)\)/gi,"")
+    .replace(/^(AMD|Intel)\s+(?=(Ryzen|Core|Xeon|Athlon|EPYC|Threadripper|Pentium|Celeron)\b)/i,"")
+    .replace(/\s*@.*$/,"")
+    .replace(/\s+(w\/|with)\s+.*$/i,"")
+    .replace(/\s+\d+-Core\b/i,"")
+    .replace(/\b(Processor|CPU)\b/gi,"")
+    .replace(/\s{2,}/g," ").trim()||"Unknown CPU";
+}
+// amd igpus report as plain "AMD Radeon Graphics" - the real identity is only
+// in the mesa codename or the cpu model. resolve what's unambiguous, leave the
+// rest. a confidently wrong name is worse than a vague true one, and the z1 has
+// no marketing igpu name at all.
+const IGPU_BY_CPU=[
+  [/\bRyzen\s+3\s+5(3|4)\d\dU\b/i,"Radeon Vega 6"],
+  [/\bRyzen\s+5\s+5(5|6)\d\dU\b/i,"Radeon Vega 7"],
+  [/\bRyzen\s+7\s+5(7|8)\d\dU\b/i,"Radeon Vega 8"],
+];
+// codename gives the family, not the cu count, so these stay unnumbered
+const IGPU_BY_CODENAME=[
+  [/RENOIR|CEZANNE|LUCIENNE|BARCELO/i,"Radeon Vega"],
+  [/REMBRANDT/i,"Radeon 600M"],
+  [/PHOENIX|HAWK/i,"Radeon 700M"],
+];
+// same rule as the cpu: the company goes only when a product line follows.
+// only stripping "nvidia geforce" meant a card reported as plain "GeForce RTX
+// 2080 Ti" kept its line while "NVIDIA GeForce RTX 4090" lost it, so the two
+// sat in the same table spelled differently.
+function gpu(result){
+  const raw=clean(result.gpu);
+  if(/BC-250|Cyan Skillfish/i.test(raw))return"AMD BC-250";
+  const codename=(raw.match(/\(RADV\s+([A-Z0-9]+)\)/i)||[])[1]||"";
+  let name=raw
+    .replace(/\((R|TM|C)\)/gi,"")
+    .replace(/\s*\(RADV [^)]*\)/i,"")
+    .replace(/^(NVIDIA|AMD|Intel)\s+(?=(GeForce|Radeon|Arc|Quadro|Tesla|FirePro)\b)/i,"")
+    .replace(/\s+Laptop GPU$/i," Mobile")
+    .replace(/\s{2,}/g," ").trim();
+  if(/^(AMD\s+)?Radeon(\s+Graphics)?$/i.test(name)){
+    const model=clean(result.cpu);
+    const bySku=IGPU_BY_CPU.find(([pattern])=>pattern.test(model));
+    const byArch=IGPU_BY_CODENAME.find(([pattern])=>pattern.test(codename));
+    if(bySku)name=bySku[1];
+    else if(byArch)name=byArch[1];
+  }
+  // "radeon 780m graphics" -> "radeon 780m", but "intel uhd graphics" -> "intel
+  // uhd" is worse than leaving it. only drop the suffix when a part number is
+  // carrying the name on its own.
+  const trimmed=/\d[\w-]*\s+Graphics$/i.test(name)?name.replace(/\s+Graphics$/i,"").trim():name;
+  return trimmed||"Unknown GPU";
+}
+// on a unified soc the cpu and gpu are the same part, and printing it twice
+// reads like a bug rather than one chip
+// installed is how a machine is sold, usable is what the os can address. on an
+// apu they differ by the graphics carve-out - a 16gb handheld reports 11.6 gib.
+// show both when they disagree.
+function memoryLine(result){
+  const hw=result.hardware||{},usable=Number(result.ram_gb)||0;
+  const installed=hw.ram_installed_bytes?hw.ram_installed_bytes/1073741824:0;
+  const spec=[hw.ram_type,hw.ram_speed_mhz?`${num(hw.ram_speed_mhz,0)} MT/s`:null].filter(Boolean).join(" ");
+  const differs=installed&&Math.abs(installed-usable)>0.4;
+  const head=differs?`${num(installed,0)} GB${spec?" "+spec:""} · ${num(usable,1)} GiB usable`
+    :`${num(installed||usable,1)} GiB${spec?" "+spec:""}`;
+  const shared=hw.gpu_memory_unified&&hw.gpu_memory_bytes
+    ?` · ${num(hw.gpu_memory_bytes/1073741824,1)} GiB shared with the GPU`:"";
+  return `${head}${shared}`;
+}
+function cpuGpuLine(result){const c=cpu(result),g=gpu(result);return c===g?c:`${c} / ${g}`}
+function device(result){return result.backend==="cpu"?cpu(result):gpu(result)}
+function gib(bytes){return bytes?Math.round(bytes/1073741824):0}
+// one naming rule for every row:
+//   model name if it has one   -> "Mac mini M4 16GB"
+//   discrete gpu               -> gpu + vram, "GeForce GTX 1070 8GB"
+//   integrated or cpu only     -> cpu + system ram, "Ryzen 7 8840U 32GB"
+// apus and apple parts are named by the cpu because the igpu name is often
+// vague or missing entirely, and a z1 has no marketing name for it at all. it
+// also stopped one handheld being titled by its chip and the next by its igpu.
+// no vram figure on those either - it's a slice of system memory, and showing
+// both reads as if the machine had each.
+function standardName(result){
+  const hw=result.hardware||{};
+  if(result.backend==="cpu"||hw.gpu_memory_unified){
+    // on an apu the usable figure is short by whatever the bios reserves for
+    // graphics: a 32gb z2 extreme on steamos reports 19 gib. only fitted
+    // capacity is safe to print, and no size beats a wrong one. linux never
+    // reports fitted (MemTotal isn't it, and smbios needs root) so linux apus
+    // show no size at all. cpu rows only lose a firmware reservation.
+    const ram=gib(hw.ram_installed_bytes)||
+      (hw.gpu_memory_unified?0:gib(hw.ram_bytes)||Math.round(Number(result.ram_gb)||0));
+    return ram?`${cpu(result)} ${ram}GB`:cpu(result);
+  }
+  const name=gpu(result);
+  return hw.gpu_memory_bytes?`${name} ${gib(hw.gpu_memory_bytes)}GB`:name;
+}
+function title(result){return result.source==="official"&&result.displayName?result.displayName:standardName(result)}
+function temperature(result,type){
+  const t=result.telemetry||{},a=t[`${type}_start_c`],b=t[`${type}_max_c`],c=t[`${type}_end_c`];
+  return b==null?"not available":`${num(a,1)} / ${num(b,1)} / ${num(c,1)} °C`;
+}
+function testedAt(result){
+  const client=Number(result.created_at_unix);
+  // Prefer the API's server timestamp: unlike a machine's local clock it is
+  // authoritative and cannot be backdated. The client timestamp is retained as
+  // a fallback for exported/local records that were never submitted.
+  const submitted=new Date(result.submitted_at||"");
+  const date=!Number.isNaN(submitted.getTime())?submitted:
+    Number.isFinite(client)&&client>0?new Date(client*1000):new Date("");
+  return Number.isNaN(date.getTime())?"—":`${date.toISOString().slice(0,16).replace("T"," ")} UTC`;
+}
+function backendImplementation(result){
+  const backend=String(result.backend||"").toLowerCase();
+  const platform=`${result.os||""} ${result.hardware?.os_version||""}`.toLowerCase();
+  if(backend==="vulkan"&&/(darwin|macos|mac os)/.test(platform))return"MoltenVK over Metal · SDK 1.4.341.x";
+  if(backend==="vulkan")return"system Vulkan ICD";
+  if(backend==="metal")return"native Apple Metal";
+  if(backend==="cuda")return"NVIDIA CUDA";
+  if(backend==="rocm")return"AMD ROCm / HIP";
+  if(backend==="sycl")return"Intel oneAPI SYCL";
+  if(backend==="cpu")return"llama.cpp CPU";
+  return"";
+}
+function shortIdentifier(value){
+  const text=String(value||"");
+  return text?`<span title="${esc(text)}">${esc(text.length>16?text.slice(0,12)+"…":text)}</span>`:"—";
+}
+function box(label,value,tip="",bar=""){
+  return `<div class="box"${tip?` data-tip="${esc(tip)}" tabindex="0"`:""}><div class="box-label">${label}</div><div class="box-value">${value}</div>${bar}</div>`;
+}
+function group(titleText,boxes){return `<div class="group"><div class="group-title">${titleText}</div><div class="grid">${boxes.join("")}</div></div>`}
+// short label/value pairs. as boxes they're a wall; as two columns you can
+// scan down the keys.
+function spec(key,value){return `<div class="spec"><span class="spec-key">${key}</span><span class="spec-val">${value}</span></div>`}
+function specGroup(titleText,rows){return `<div class="group"><div class="group-title">${titleText}</div><div class="speclist">${rows.filter(Boolean).join("")}</div></div>`}
+// called once per metric per box per row. rescanning every group each time made
+// render() quadratic, and render() runs on every keystroke.
+let rangeCache=new Map();
+function range(name){
+  if(rangeCache.has(name))return rangeCache.get(name);
+  const values=state.groups.map(g=>metricValue(g.best,name)).filter(v=>Number.isFinite(v)&&v>0);
+  const result=values.length?{min:Math.min(...values),max:Math.max(...values)}:null;
+  rangeCache.set(name,result);
+  return result;
+}
+function compare(value,metric,lower=false){
+  const r=range(metric),v=Number(value);if(!r||!Number.isFinite(v))return"";
+  let p=r.max===r.min?1:(v-r.min)/(r.max-r.min);if(lower)p=1-p;
+  return `<div class="compare-track"><span class="compare-fill" style="width:${8+92*Math.max(0,Math.min(1,p))}%"></span></div><div class="compare-range"><span>${lower?"slow":"low"}</span><span>${lower?"fast":"high"}</span></div>`;
+}
+function chosenOf(group){
+  const index=state.selected.has(group.id)?state.selected.get(group.id):group.runs.indexOf(group.best);
+  return group.runs[index]||group.best;
+}
+function metricValue(result,name){
+  const run=runOf(result)||{};
+  if(name==="score")return scoreOf(result);
+  if(name==="prompt")return Number(run.promptTokensPerSecond??result.scores?.prompt_tokens_per_second);
+  if(name==="generation")return Number(run.generationTokensPerSecond??result.scores?.generation_tokens_per_second);
+  // only machines with a known published figure, so the bar compares like with
+  // like
+  if(name==="bandwidth"){const share=bandwidthShare(result);return share===null?NaN:share*100;}
+  return Number(scenario(result,name)?.measured_seconds);
+}
+function metricText(value,name){
+  if(name==="score")return num(value,0);
+  if(name==="prompt"||name==="generation")return`${num(value,1)} t/s`;
+  return`${num(value,2)} s`;
+}
+// verdict first, then the numbers behind it. names sit on their own bars rather
+// than a/b keys so nothing has to be remembered.
+function shortName(result){
+  const name=title(result);
+  return name.length>26?name.slice(0,25)+"…":name;
+}
+function verdictText(a,b){
+  const sa=scoreOf(a),sb=scoreOf(b);
+  const fast=sa>=sb?a:b, slow=sa>=sb?b:a;
+  const ratio=Math.max(sa,sb)/Math.max(Math.min(sa,sb),1e-9);
+  const lead=ratio<1.02
+    ? `<b>${esc(shortName(a))}</b> and <b>${esc(shortName(b))}</b> finish the standard basket at about the same speed.`
+    : `<b>${esc(shortName(fast))}</b> finishes the standard basket <b>${num(ratio,2)}× faster</b> than ${esc(shortName(slow))}.`;
+  const ga=metricValue(a,"generation"),gb=metricValue(b,"generation");
+  const genFast=ga>=gb?a:b;
+  const genRatio=Math.max(ga,gb)/Math.max(Math.min(ga,gb),1e-9);
+  if(!Number.isFinite(genRatio)||genRatio<1.02)return lead;
+  // the interesting case - loses overall but generates faster, so it feels
+  // quicker once text starts
+  return genFast===slow&&ratio>=1.02
+    ? `${lead} But ${esc(shortName(slow))} generates text <b>${num(genRatio,2)}× faster</b>, so it will feel quicker on short questions with long answers, while ${esc(shortName(fast))} pulls ahead on long documents.`
+    : `${lead} It also generates text ${num(genRatio,2)}× faster.`;
+}
+function largestModel(result){
+  const budget=memoryBudget(result);
+  if(!budget)return null;
+  const fits=TIERS.filter(tier=>budget.bytes>=tierNeeds(tier));
+  return fits.length?fits[fits.length-1]:null;
+}
+function compareMetric(label,note,runs,values,lowerIsBetter,format){
+  if(values.some(value=>!Number.isFinite(value)||value<=0))return"";
+  const most=Math.max(...values);
+  const best=lowerIsBetter?Math.min(...values):most;
+  return `<div class="cmp-metric"><div class="cmp-label">${label} <span class="cmp-note">${note}</span></div>${
+    runs.map((run,index)=>{const won=values[index]===best;return `<div class="cmp-row"><span class="cmp-who ${won?"win":""}" title="${esc(title(run))}">${esc(shortName(run))}</span><span class="cmp-val ${won?"win":""}">${format(values[index])}</span><span class="cmp-track"><span class="cmp-bar ${index?"b":"a"}" style="width:${Math.max(2,values[index]/most*100)}%"></span></span></div>`}).join("")
+  }</div>`;
+}
+function renderComparison(){
+  const groups=state.compare.map(id=>state.groups.find(group=>group.id===id)).filter(Boolean);
+  if(!groups.length&&!state.compareMode){el.comparison.hidden=true;el.comparison.innerHTML="";return}
+  el.comparison.hidden=false;
+  const machines=groups.map((group,index)=>`<div class="compare-machine"><span class="compare-key ${index?"b":"a"}"></span><span class="compare-machine-name" title="${esc(title(group.best))}">${esc(title(group.best))}</span><button class="remove-compare" type="button" data-remove-compare="${esc(group.id)}" aria-label="Remove ${esc(title(group.best))} from comparison">&times;</button><span class="compare-machine-meta">${esc(group.best.backend)} · ${esc(group.best.track)} · ${esc(cpu(group.best))}</span></div>`).join("");
+  let content=`<div class="compare-prompt">${groups.length?"select one more machine":"select two machines from the list"}</div>`;
+  if(groups.length===2){
+    const runs=groups.map(group=>group.best);
+    const models=runs.map(largestModel);
+    const widest=models.every(Boolean)?Math.max(...models.map(m=>m.bytes)):0;
+    content=`<p class="verdict">${verdictText(runs[0],runs[1])}</p>`+
+      `<div class="cmp-group"><div class="cmp-group-title">higher is better</div>`+
+        compareMetric("overall score","",runs,runs.map(scoreOf),false,v=>num(v,0))+
+        compareMetric("generates text","tokens per second",runs,runs.map(r=>metricValue(r,"generation")),false,v=>`${num(v,1)} t/s`)+
+      `</div><div class="cmp-group"><div class="cmp-group-title">lower is better</div>`+
+        compareMetric("starts responding","2,048-token prompt",runs,runs.map(r=>ttft(r,2048)),true,v=>`${num(v,2)} s`)+
+        compareMetric("long document","4,096 in / 256 out",runs,runs.map(r=>metricValue(r,"document")),true,v=>`${num(v,1)} s`)+
+      `</div>`+
+      (models.every(Boolean)?`<div class="cmp-group"><div class="cmp-group-title">capacity</div><div class="cmp-metric"><div class="cmp-label">largest model it can hold <span class="cmp-note">at Q4_K_M</span></div>${
+        runs.map((run,index)=>{const won=models[index].bytes===widest;return `<div class="cmp-row"><span class="cmp-who ${won?"win":""}" title="${esc(title(run))}">${esc(shortName(run))}</span><span class="cmp-val ${won?"win":""}">${models[index].label}</span><span class="cmp-track"><span class="cmp-bar ${index?"b":"a"}" style="width:${Math.max(2,models[index].bytes/widest*100)}%"></span></span></div>`}).join("")
+      }</div></div>`:"");
+  }
+  el.comparison.innerHTML=`<div class="comparison-head"><h2>compare machines</h2><button class="text-button" type="button" id="clearComparison">clear</button></div><div class="comparison-body"><div class="compare-machines">${machines}</div>${content}</div>`;
+  document.querySelector("#clearComparison").onclick=()=>{state.compare=[];state.compareMode=false;render()};
+  document.querySelectorAll("[data-remove-compare]").forEach(button=>button.onclick=()=>{state.compare=state.compare.filter(id=>id!==button.dataset.removeCompare);render()});
+}
+function groupResults(results){
+  const map=new Map();
+  for(const result of results){
+    if(![5,6].includes(Number(result.schema_version))||result.comparable!==true)continue;
+    const key=result.id;
+    if(!map.has(key))map.set(key,[]);
+    map.get(key).push(result);
+  }
+  return [...map.entries()].map(([id,runs])=>{
+    runs.sort((a,b)=>String(b.submitted_at||"").localeCompare(String(a.submitted_at||""))||
+      (b.created_at_unix||0)-(a.created_at_unix||0));
+    const ranked=[...runs].sort((a,b)=>scoreOf(b)-scoreOf(a));
+    return{id,runs:runs.slice(0,10),best:ranked[0]};
+  }).sort((a,b)=>scoreOf(b.best)-scoreOf(a.best));
+}
+// only built for rows actually expanded. every collapsed row used to build ~27
+// boxes and bars that css then hid.
+function panelFor(g){
+    const chosen=chosenOf(g),r=runOf(chosen)||{};
+    const chat=scenario(chosen,"chat"),general=scenario(chosen,"general"),documentRun=scenario(chosen,"document");
+    const hw=chosen.hardware||{},timing=chosen.timings||{},software=chosen.software||{},execution=chosen.execution||{};
+    const permalink=`<button class="link-pick" type="button" data-permalink="${esc(g.id)}" title="Copy a link to this result">copy link</button>`;
+    const history=g.runs.length>1?`<div class="history"><span>runs (newest first, * = best)</span>${g.runs.map((run,i)=>`<button data-history="${esc(g.id)}" data-index="${i}" class="${chosen===run?"active":""} ${run===g.best?"best":""}" title="${[i===0?"most recent":`run ${i+1}`,run===g.best?"highest score":""].filter(Boolean).join(" - ")}">[${i+1}]</button>`).join("")}</div>`:"";
+    const performance=group("performance",[
+      box("standard score",num(scoreOf(chosen),0),"Completion-rate index for one of each fixed interaction. Score = 1,000 × reference basket time / measured basket time, so twice as fast means twice the score.",compare(scoreOf(chosen),"score")),
+      box("prompt processing · pp2048",`${num(r.promptTokensPerSecond??chosen.scores?.prompt_tokens_per_second,1)} t/s`,"How quickly the engine processes a 2,048-token synthetic prompt. Higher is better; this is a prompt-processing proxy, not full application time to first token.",compare(metricValue(chosen,"prompt"),"prompt")),
+      box("token generation · tg128",`${num(metricValue(chosen,"generation"),1)} t/s <span style="font-weight:400;color:var(--muted)">· ${feel(metricValue(chosen,"generation"))}</span>`,`How quickly the engine generates 128 synthetic tokens. A person reads about ${READING_TPS} tokens per second, so this is roughly ${num(metricValue(chosen,"generation")/READING_TPS,1)}x reading speed. Tokenization and sampling are excluded.`,compare(metricValue(chosen,"generation"),"generation")),
+      box("chat · 512 in / 256 out",`${num(chat?.measured_seconds,2)} s`,"Combined time to process 512 synthetic prompt tokens and then generate 256 tokens with that context. Lower is better.",compare(chat?.measured_seconds,"chat",true)),
+      box("general · 2048 in / 256 out",`${num(general?.measured_seconds,2)} s`,"Combined time to process 2,048 synthetic prompt tokens and then generate 256 tokens. Lower is better.",compare(general?.measured_seconds,"general",true)),
+      box("document · 4096 in / 256 out",`${num(documentRun?.measured_seconds,2)} s`,"Combined time to process 4,096 synthetic prompt tokens and then generate 256 tokens. Lower is better.",compare(documentRun?.measured_seconds,"document",true)),
+      box("time to first token",`${num(ttft(chosen,512),2)} / ${num(ttft(chosen,2048),2)} / ${num(ttft(chosen,4096),2)} s`,"The wait before text starts appearing, for a 512, 2,048, and 4,096-token prompt. Derived from measured prompt and generation throughput as prefill plus the first token; prefill is measured directly by the pp2048 row. Time to first token scales with prompt length, so a single figure would be meaningless. Real applications add model loading on top."),
+      box("max row variation",`${num(chosen.scores?.max_row_cv_percent,2)}%`,"Largest variation in any individual row, including the standalone prompt and generation diagnostics. It is reported for transparency but does not disqualify a repeatable score basket."),
+      box("memory bandwidth",bandwidthLine(chosen)||"—",`Generation reads all ${MODEL_GB} GB of weights once per token, so measured tokens per second times model size is bandwidth this machine actually sustained. Where the accelerator's published bandwidth is a fixed property of the part, the share of it reached is shown too - typically 55% to 80%, since no engine reaches the theoretical ceiling. Integrated graphics show only the sustained figure, because their bandwidth depends on the memory fitted rather than on the chip.`,
+        bandwidthShare(chosen)!==null?compare(bandwidthShare(chosen)*100,"bandwidth"):"")
+    ]);
+    const hardware=specGroup("hardware",[
+      spec("tested device",esc(device(chosen))),
+      spec("cpu",esc(cpu(chosen))),
+      spec("gpu",esc(gpu(chosen))),
+      chosen.gpu_index==null?"":spec("selected GPU",`index ${num(chosen.gpu_index,0)} · zero-based`),
+      spec("memory",memoryLine(chosen)),
+      spec("cpu topology",`${num(hw.physical_cores,0)} physical / ${num(hw.logical_cores,0)} logical`),
+      spec("operating system",esc(hw.os_version||chosen.os||"—")),
+      spec("kernel",esc(hw.kernel_version||"—")),
+      spec("architecture",esc(chosen.arch||"—")),
+      spec("system model",esc(hw.system_model||"—")),
+      spec("power source",esc(hw.power_source||"unknown")),
+      spec("gpu memory",hw.gpu_memory_bytes?`${num(hw.gpu_memory_bytes/1073741824,1)} GiB${hw.gpu_memory_unified?" unified":""}`:"—"),
+      spec("gpu driver",esc(hw.gpu_driver||"—"))
+    ]);
+    const setup=specGroup("benchmark record & telemetry",[
+      spec("date tested",testedAt(chosen)),
+      spec("backend",esc(chosen.backend||"—")),
+      spec("implementation",esc(backendImplementation(chosen)||"—")),
+      spec("execution",execution.device_count>1?`${num(execution.device_count,0)} devices · ${esc(execution.split_mode)} split`:"single device"),
+      spec("flash attention",execution.flash_attention===true?"on":execution.flash_attention===false?"off":"—"),
+      spec("benchmark profile",esc(chosen.benchmark_profile||"—")),
+      spec("runner",esc(software.runner_version||chosen.benchmark_version||"—")),
+      spec("llama.cpp",`${esc(software.llama_cpp_tag||"—")}${software.build_commit?` · ${shortIdentifier(software.build_commit)}`:""}`),
+      spec("model revision",shortIdentifier(software.model_revision)),
+      spec("effective settings",`${num(r.n_threads,0)} threads · ${num(r.n_gpu_layers,0)} GPU layers · batch ${num(r.n_batch,0)} · ${num(r.repetitions,0)} reps`),
+      spec("score stability",`${num(chosen.scores?.basket_cv_percent,2)}% variation · ${num(chosen.scores?.basket_range_percent,2)}% spread`),
+      spec("GPU temperature",temperature(chosen,"gpu")),
+      spec("CPU / SoC temperature",temperature(chosen,"cpu")),
+      spec("warmup",duration(timing.warmup_ms)),
+      spec("measured benchmark",duration(timing.benchmark_ms)),
+      spec("download / verification",duration(timing.download_ms)),
+      spec("total run",duration(timing.total_ms))
+    ]);
+    const budget=memoryBudget(chosen),partial=Number(r.n_gpu_layers)>0&&Number(r.n_gpu_layers)<99;
+    const capability=group("what this machine can run",[
+      box(budget?budget.kind:"usable memory",budget?`${num(budget.bytes/1073741824,1)} GiB${budget.unified&&budget.ram&&budget.ram>budget.bytes*1.05?` <span style="font-weight:400;color:var(--muted)">of ${num(budget.ram/1073741824,0)} shared</span>`:""}`:"not reported",budget?(budget.unified?"This accelerator shares memory with the system rather than having its own. The figure is the share the driver makes available to it, which is the real ceiling for the accelerated path; the CPU path on this machine can use more.":"Dedicated accelerator memory available to hold a model. Larger models need proportionally more, plus room for context."):"This machine did not report accelerator memory, so model sizes below cannot be estimated."),
+      ...(budget?TIERS.map(tier=>{
+        const fits=budget.bytes>=tierNeeds(tier),projected=fits&&!partial?projectTier(chosen,tier):null;
+        const measured=tier.label==="7B";
+        const value=!fits?`<span style="color:var(--muted)">needs ${num(tierNeeds(tier)/1073741824,1)} GiB</span>`
+          :measured?`${num(metricValue(chosen,"generation"),1)} t/s · measured`
+          :projected?`~${num(projected.tg,1)} t/s · ${feel(projected.tg)}`
+          :"fits";
+        return box(`${tier.label} at Q4_K_M`,value,measured
+          ?"This is the size actually benchmarked. Every other row on this card is projected from it."
+          :fits?(projected
+            ?`Projected, not measured. Generation is limited by memory bandwidth so it scales with model size; this machine would hold ${tier.label} and generate at roughly this rate.`
+            :"This size fits in memory, but the benchmarked run used partial GPU offload, so a speed projection would be unreliable.")
+          :`This machine does not have enough memory to hold ${tier.label} at Q4_K_M with 4,096 tokens of context.`);
+      }):[])
+    ]);
+    return `${performance}${capability}${hardware}${setup}<div class="panel-actions">${permalink}${history}</div>`;
+}
+function render(){
+  const query=state.search.toLowerCase().trim();
+  const visible=state.groups.filter(g=>[title(g.best),cpu(g.best),gpu(g.best),g.best.os,g.best.backend].join(" ").toLowerCase().includes(query));
+  const max=Math.max(1,...visible.map(g=>scoreOf(g.best)));
+  el.results.innerHTML=visible.map(g=>{
+    const best=g.best,open=state.open.has(g.id),comparing=state.compare.includes(g.id);
+    return `<tr class="result-row ${open?"open":""} ${comparing?"comparing":""}" data-id="${esc(g.id)}" tabindex="0" aria-expanded="${open}" aria-controls="details-${esc(g.id)}"><td>${state.compareMode?`<span class="pick ${comparing?"on":""}" aria-hidden="true"></span>`:`<span class="arrow" aria-hidden="true">▶</span>`}</td><td><span class="machine-name"><span class="machine-title">${esc(title(best))}</span><span class="badge ${best.source==="official"?"official":""}">${esc(best.source)}</span><span class="badge">${esc(best.track)}</span></span><span class="machine-sub">${esc(cpuGpuLine(best))}</span><span class="machine-sub">${esc(best.backend)} · ${num(metricValue(best,"prompt"),0)} t/s prompt · ${num(metricValue(best,"generation"),1)} t/s generate · ${num(ttft(best,2048),1)}s to first token</span></td><td><div class="scoreline"><span class="score">${num(scoreOf(best),0)}</span><span class="bartrack"><span class="barfill" style="width:${scoreOf(best)/max*100}%"></span></span></div></td></tr><tr class="detail-row ${open?"show":""}" id="details-${esc(g.id)}"><td colspan="3"><div class="panel">${open?panelFor(g):""}</div></td></tr>`;
+  }).join("")||`<tr><td colspan="3" style="text-align:center;padding:24px;color:var(--muted)">no matching results</td></tr>`;
+  renderComparison();
+  syncHash();
+  document.querySelectorAll(".result-row").forEach(row=>{
+    const toggle=()=>{
+      const id=row.dataset.id;
+      // while picking, a click means "include this one" - otherwise choosing
+      // two machines meant hunting for a small link on each row
+      if(state.compareMode){
+        const index=state.compare.indexOf(id);
+        if(index>=0)state.compare.splice(index,1);
+        else{if(state.compare.length===2)state.compare.shift();state.compare.push(id)}
+      }else{
+        state.open.has(id)?state.open.delete(id):state.open.add(id);
+      }
+      render();
+    };
+    row.onclick=toggle;
+    row.onkeydown=event=>{if(event.target===row&&(event.key==="Enter"||event.key===" ")){event.preventDefault();toggle()}};
+  });
+  const modeButton=document.querySelector("#compareMode");
+  modeButton.setAttribute("aria-pressed",String(state.compareMode));
+  modeButton.textContent=state.compareMode?"done":"compare";
+  modeButton.onclick=()=>{state.compareMode=!state.compareMode;render()};
+  document.querySelectorAll("[data-permalink]").forEach(button=>button.onclick=async event=>{
+    event.stopPropagation();
+    const url=`${location.origin}${location.pathname}#${button.dataset.permalink}`;
+    try{await navigator.clipboard.writeText(url);button.textContent="copied"}
+    catch{history.replaceState(null,"",`#${button.dataset.permalink}`);button.textContent="in bar"}
+    setTimeout(()=>{button.textContent="link"},1400);
+  });
+  document.querySelectorAll("[data-history]").forEach(button=>button.onclick=event=>{event.stopPropagation();state.selected.set(button.dataset.history,Number(button.dataset.index));render()});
+}
+// mirror the selection into the address bar so a result or comparison can be
+// pasted anywhere
+function syncHash(){
+  const hash=state.compare.length===2?`#compare=${state.compare.join(",")}`
+    :state.open.size===1?`#${[...state.open][0]}`:"";
+  if(hash===location.hash)return;
+  // replaceState throws on a null origin (page opened as a file), and this runs
+  // before the row handlers attach, so a throw here kills every click
+  try{history.replaceState(null,"",hash||location.pathname)}catch{}
+}
+function applyHash(){
+  const raw=decodeURIComponent(location.hash.replace(/^#/,""));
+  if(!raw)return;
+  const ids=raw.startsWith("compare=")?raw.slice(8).split(","):[raw];
+  const known=ids.filter(id=>state.groups.some(group=>group.id===id));
+  if(!known.length)return;
+  if(known.length===2)state.compare=known; else state.open.add(known[0]);
+  requestAnimationFrame(()=>{
+    const row=document.querySelector(`.result-row[data-id="${CSS.escape(known[0])}"]`);
+    if(row)row.scrollIntoView({block:"center"});
+  });
+}
+async function load(){
+  try{
+    el.results.innerHTML=`<tr><td colspan="3" style="text-align:center;padding:24px;color:var(--muted)">loading…</td></tr>`;
+    const results=[];let offset=0,pages=0;
+    do{
+      const response=await fetch(`${API}?limit=1000&offset=${offset}`);if(!response.ok)throw Error();
+      const payload=await response.json(),page=Array.isArray(payload)?payload:payload.results||[];
+      results.push(...page);
+      offset=Number.isInteger(payload.next_offset)?payload.next_offset:null;
+      pages++;
+    }while(offset!==null&&pages<100);
+    state.groups=groupResults(results);
+    rangeCache=new Map();
+    applyHash();
+    const official=state.groups.filter(g=>g.best.source==="official").length;
+    el.count.textContent=`${state.groups.length} machines · ${results.length} saved runs · ${official} official`;
+    render();
+  }catch{el.count.textContent="leaderboard temporarily unavailable";el.results.innerHTML=`<tr><td colspan="3" style="text-align:center;padding:24px;color:var(--muted)">results temporarily unavailable</td></tr>`}
+}
+let searchTimer=0;
+el.search.oninput=event=>{
+  state.search=event.target.value;
+  clearTimeout(searchTimer);
+  searchTimer=setTimeout(render,120);
+};
+const copy=document.querySelector("#copy"),paste=document.querySelector("#pasteLabel");
+document.querySelectorAll(".tab").forEach(tab=>tab.onclick=()=>{
+  document.querySelectorAll(".tab,.command-body").forEach(node=>node.classList.remove("active"));
+  document.querySelectorAll(".tab").forEach(node=>node.setAttribute("aria-selected","false"));
+  tab.classList.add("active");document.querySelector(`[data-command="${tab.dataset.os}"]`).classList.add("active");
+  tab.setAttribute("aria-selected","true");
+  paste.textContent=tab.dataset.os==="windows"?"paste into powershell":"paste into terminal";
+  copy.hidden=tab.dataset.ready!=="1";
+});
+copy.onclick=async()=>{
+  const text=document.querySelector(".command-body.active").textContent.trim();
+  try{await navigator.clipboard.writeText(text);copy.textContent="copied"}
+  catch{copy.textContent="select";window.getSelection().selectAllChildren(document.querySelector(".command-body.active"))}
+  setTimeout(()=>copy.textContent="copy",1400);
+};
+const detected=navigator.userAgent.includes("Windows")?"windows":navigator.userAgent.includes("Mac")?"macos":"linux";
+document.querySelector(`[data-os="${detected}"]`).click();
+load();
+</script>
+</body>
+</html>

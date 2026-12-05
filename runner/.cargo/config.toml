@@ -1,0 +1,10 @@
+# static crt so the binary starts on a clean windows install. linked
+# dynamically it imports vcruntime140.dll, which comes from the vc++
+# redistributable rather than windows, and the process dies before main().
+# easy to miss: any game or dev tool drags the redist in, so only a fresh
+# install shows it. api-ms-win-crt-* is ucrt and ships with windows.
+[target.x86_64-pc-windows-gnu]
+rustflags = ["-C", "target-feature=+crt-static"]
+
+[target.aarch64-pc-windows-gnullvm]
+rustflags = ["-C", "target-feature=+crt-static"]

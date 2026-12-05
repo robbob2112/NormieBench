@@ -1,0 +1,12 @@
+node_modules/
+.wrangler/
+wrangler.jsonc
+seed.sql
+npm-debug.log*
+runner/target/
+release-assets/
+public/
+data/results.json
+
+# Internal engineering notes: kept locally, never published.
+private/
