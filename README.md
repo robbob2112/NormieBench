@@ -1,5 +1,7 @@
 # normiebench
 
+The original code was obtained from [normiebench.com](https://normiebench.com/). Upstream source is available in the [NormieBench GitLab project](https://gitlab.com/brando69/normiebench). The benchmark runner was rewritten in Python on the [python-port branch](https://github.com/robbob2112/NormieBench/tree/python-port).
+
 The free and open-source one-click LLM benchmark for normal hardware.
 
 normiebench compares local inference from low-power CPUs and ARM64 boards
