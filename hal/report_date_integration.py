@@ -1,5 +1,13 @@
 """Add date grouping to the existing HAL AI Benchmarks views."""
 
+ARCHIVED_LOCAL_LINKS = """
+ for(const name of run.local_reports||[]){
+  if(!/^normiebench-\d{8}T\d{6}Z-[0-9a-f]{10}\.json$/.test(name))continue;
+  const link=text('a','Open local benchmark report');
+  link.href='/llama/benchmark-results#'+name;
+  box.append(link);
+ }"""
+
 
 def replace_once(source, old, new):
     if source.count(old) != 1:
@@ -35,6 +43,7 @@ def integrate(html, script, date_helpers):
  });"""
     script = replace_once(script, before, after)
     script = replace_once(script, "Array.from(history.children)", "Array.from(history.querySelectorAll('[data-run-key]'))")
+    script = replace_once(script, "  box.append(replay);\n }", "  box.append(replay);\n }"+ARCHIVED_LOCAL_LINKS)
     script = replace_once(script, " history.replaceChildren();\n for(const run of runs){", " const boxes=new Map();\n for(const run of runs){")
     script = replace_once(script, "}history.append(box);\n }\n historySignature=signature;",
                           "}boxes.set(run,box);\n }\n"

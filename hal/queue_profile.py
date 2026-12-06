@@ -25,7 +25,7 @@ def interrupted(signum, frame):
 
 def main(effective):
     sys.path.insert(0, "/usr/local/libexec")
-    from normiebench_control import dispatch, REPORTS
+    from normiebench_control import dispatch, QueuedBenchmarkFailure, REPORTS
 
     loader = importlib.util.spec_from_file_location("queue_controller", "/usr/local/libexec/hal-benchmark-control.py")
     controller = importlib.util.module_from_spec(loader)
@@ -35,8 +35,12 @@ def main(effective):
     request = spec["request"]
     signal.signal(signal.SIGTERM, interrupted)
     output = effective.with_name("results.json")
+    failure = None
     try:
         result = dispatch(request, controller, queue_worker=True)
+    except QueuedBenchmarkFailure as error:
+        result = {"reports":error.reports}
+        failure = str(error)
     except (Exception, KeyboardInterrupt) as error:
         output.write_text(json.dumps({"error":str(error) or "Benchmark interrupted"}), encoding="utf-8")
         return 1
@@ -47,8 +51,11 @@ def main(effective):
                "streams":1, "rate":report.get("scores", {}).get("generation_tokens_per_second"),
                "settings":spec["label"], "report_url":"/llama/benchmark-results#"+name}
         rows.append(row)
-    output.write_text(json.dumps({"rows":rows,"local_reports":result["reports"]}), encoding="utf-8")
-    return 0
+    summary = {"rows":rows,"local_reports":result["reports"]}
+    if failure:
+        summary["error"] = failure
+    output.write_text(json.dumps(summary), encoding="utf-8")
+    return 1 if failure else 0
 
 
 if __name__ == "__main__":

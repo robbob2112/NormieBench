@@ -35,6 +35,12 @@ PROCESS = None
 GROUP = None
 
 
+class QueuedBenchmarkFailure(RuntimeError):
+    def __init__(self, reports, status):
+        super().__init__(f"Local benchmark worker returned status {status}. See the saved report.")
+        self.reports = reports
+
+
 def import_path(path):
     if str(path) not in sys.path:
         sys.path.insert(0, str(path))
@@ -378,10 +384,12 @@ def queue_reports(command):
     process = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, text=True)
     print(process.stdout, flush=True)
-    process.check_returncode()
-    return [Path(match).name for match in re.findall(
+    reports = [Path(match).name for match in re.findall(
         r"/var/lib/hal-benchmarks/normiebench/normiebench-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{10}\.json",
         process.stdout)]
+    if process.returncode:
+        raise QueuedBenchmarkFailure(reports, process.returncode)
+    return reports
 
 
 def physical_cores():

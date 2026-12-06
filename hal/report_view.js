@@ -209,7 +209,7 @@ async function refreshReports() {
       }));
       return [list];
     },name);
-    if (state.reports.includes(name)) await openReport(name);
+    if (/^normiebench-\d{8}T\d{6}Z-[0-9a-f]{10}\.json$/.test(name)) await openReport(name);
   } catch (error) {
     note.textContent = error.message;
   }
