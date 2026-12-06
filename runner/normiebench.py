@@ -1,4 +1,10 @@
-"""Local NormieBench runner. Engine and GGUF assets must already be present."""
+"""Local NormieBench runner. Engine and GGUF assets must already be present.
+
+Python port remarks
+    Robert B
+    2026-12-06
+    Version 1.0
+"""
 import argparse
 import hashlib
 import json

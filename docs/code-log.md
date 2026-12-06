@@ -1,5 +1,9 @@
 # Development history
 
+## 2026-12-06
+
+- Added Robert B, the date, and version 1.0 to the Python runner remarks. The benchmark protocol version is unchanged.
+
 ## 2026-12-05
 
 - Added a standard-library Python runner implementing the imported workload, reference score, variability thresholds, explicit local model/engine paths, and approval fingerprints.
