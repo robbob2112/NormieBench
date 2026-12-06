@@ -21,3 +21,4 @@
 - Kept the primary Queue action above the expanded command preview so it stays in view.
 - Grouped AI Benchmarks history, trials, and saved reports by HAL date with the current date expanded by default. Undated historical entries have a separate group.
 - Redirected old HTTP report paths to the authenticated results page and kept direct links to saved queue results.
+- Added an unchecked per-test fan override with an initial 70% choice. The exclusive queue job renews a short-lived lease and releases it on completion. HAL's thermal protections retain priority.

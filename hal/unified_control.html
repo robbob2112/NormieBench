@@ -1,3 +1,10 @@
+<div>
+  <label><input id="benchmark-fan-override" type="checkbox"> Override fan speed for this test <span title="Sets a fan target for the chassis and supported GPUs assigned to this test. Thermal protection takes priority, and the previous policy resumes after the test.">ⓘ</span></label>
+  <label>Fan speed <select id="benchmark-fan-percent" disabled>
+    <option>10%</option><option>20%</option><option>30%</option><option>40%</option><option>50%</option>
+    <option>60%</option><option selected>70%</option><option>80%</option><option>90%</option><option>100%</option>
+  </select></label>
+</div>
 <label id="normie-json-row">Load benchmark JSON <input id="normie-json" type="file" accept=".json,application/json"></label>
 <pre id="normie-import-notes" role="status" hidden></pre>
 <div id="normie-default-controls">
