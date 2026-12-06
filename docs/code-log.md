@@ -22,3 +22,4 @@
 - Grouped AI Benchmarks history, trials, and saved reports by HAL date with the current date expanded by default. Undated historical entries have a separate group.
 - Redirected old HTTP report paths to the authenticated results page and kept direct links to saved queue results.
 - Added an unchecked per-test fan override with an initial 70% choice. The exclusive queue job renews a short-lived lease and releases it on completion. HAL's thermal protections retain priority.
+- Restored the original Rust result-document and crash-document shapes in the Python runner. The interactive Local or Submit choice precedes the run and both choices save the same JSON.

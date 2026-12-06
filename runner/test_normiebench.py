@@ -1,6 +1,7 @@
 import argparse
 import json
 import pathlib
+import re
 import tempfile
 import unittest
 from types import SimpleNamespace
@@ -9,9 +10,31 @@ from unittest.mock import patch
 import normiebench as runner
 import review_upload
 import local_models
+import result_document
 
 
 class BenchTests(unittest.TestCase):
+    def test_original_result_matches_rust_schema(self):
+        rust = pathlib.Path(__file__).with_name("src").joinpath("main.rs").read_text(encoding="utf-8")
+        model = runner.PROFILE["model"]["files"]
+        rows = self.sample_rows()
+        result = result_document.document(
+            runner.PROFILE, rows, runner.scores(rows, False), model, {},
+            dict(setup_ms=1, download_ms=0, warmup_ms=1, benchmark_ms=1,
+                 benchmark_attempts=1, total_ms=3),
+            backend="cpu", devices=[], created_at=0,
+        )
+        shapes = {"ResultDocument": result, "Sampling": result["sampling"],
+                  "Execution": result["execution"], "Hardware": result["hardware"],
+                  "Software": result["software"], "Scores": result["scores"],
+                  "BenchRow": result["workloads"][0], "Telemetry": result["telemetry"],
+                  "Timings": result["timings"], "ScenarioScore": result["scores"]["scenarios"][0],
+                  "ModelIdentity": result["software"]["model_files"][0]}
+        for name, document in shapes.items():
+            with self.subTest(name=name):
+                block = rust.split(f"struct {name} {{", 1)[1].split("\n}", 1)[0]
+                self.assertEqual(set(document), set(re.findall(r"(?m)^    (\w+): ", block)))
+
     def sample_rows(self):
         data = []
         for prompt, generated in runner.shapes():

@@ -5,6 +5,15 @@ local llama-bench executable and GGUF model. The runner uses the Python standard
 library and has no network client. Prepare engine/model files separately and use
 operating-system network isolation for the runner and native engine.
 
+The standalone runner saves the original schema 6 JSON as `last-result.json`.
+It accepts the original `--device`, `--backend`, `--gpu-index`, `--single-gpu`,
+`--cache-dir`, `--no-submit`, and `--json` options. It uses devices exposed by
+the engine you provide. An interactive run begins by asking Local or Submit.
+`--no-submit` skips the question and keeps the report local. Use the reference
+mode below for a public submission; custom runs use the same JSON schema
+with `comparable` set to false. Optional telemetry has its original fields
+with empty values because no automatic sampling is performed.
+
 Use `--list-models` to list compatible local Ollama and LM Studio models.
 You can add a directory with `--models-dir`, then pass a listed name as
 `--installed-model` or use `--model` for a specific file.
@@ -37,13 +46,17 @@ report downloads are available through the signed-in benchmark page.
 
 ## Public leaderboard reference results
 
-`runner/prepare_public.py` prepares a separate result from a source-built
+`python3 runner/normiebench.py --reference` (or `runner/prepare_public.py`) prepares the same result shape from a source-built
 `b10173` Vulkan engine and the exact two reference model shards. Run it
 inside the same network isolation used for local benchmarks. It checks the
 engine digest, model digests, selected accelerator count, and reported engine
 build. Use a private pseudonym beginning with `nb-` for the public API's
 required machine identifier. HAL keeps this payload separate from the local
 report.
+
+Run `python3 runner/normiebench.py --reference --help` for the reference
+configuration. Both choices write the same report. Submit validates the saved
+report against the upstream worker and asks for explicit approval before sending.
 
 On HAL, open that report, expand the exact submission payload, review the
 destination and the JSON, then type `SEND` to enable the submit button.
