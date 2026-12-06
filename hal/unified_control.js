@@ -19,6 +19,7 @@ backend.add(new Option("CPU", "cpu"));
 const gpu = by("gpu");
 const model = by("model");
 const form = by("create");
+by("createButton").parentElement.after(by("normie-status"),by("normie-plan"));
 const knobs = ["threads","batch","microbatch","flash","kv","gpu_layers","load_mode","sycl_graph","sycl_xmx"];
 const evalKnobs = ["threads","batch","microbatch","flash","kv","context","temperature","seed","max_tokens"];
 const numericChoices = {
@@ -40,6 +41,8 @@ let catalog = null;
 let requestFingerprint = null;
 let previewModel = null;
 let previewKind = null;
+let previewRevision = 0;
+let busy = false;
 const isEval = () => (catalog?.runnable_standard_suites||[]).includes(suite.value);
 const savedDefaults = () => catalog?.model_defaults?.[JSON.stringify([suite.value,model.value,backend.value])];
 
@@ -129,9 +132,16 @@ async function request(data) {
 }
 function describe(message) { by("normie-status").textContent = message; }
 function clearPlan() {
+  previewRevision += 1;
   requestFingerprint = null;
+  previewModel = null;
   by("normie-plan").hidden = true;
-  by("normie-run").disabled = true;
+  if (suite.value==="normiebench" || isEval()) updateQueueButton();
+}
+function updateQueueButton() {
+  const button = by("createButton");
+  button.textContent = requestFingerprint ? "Queue reviewed benchmark" : "Preview benchmark run";
+  button.disabled = busy || !catalog || !model.value || !gpu.value || !backend.value;
 }
 function currentTuning() {
   return Object.fromEntries(knobs.flatMap(key => {
@@ -191,13 +201,13 @@ function sharedChoices() {
   const evalRun=isEval();
   const standardSuite = standard.get(suite.value);
   const special = normie || !!standardSuite;
+  by("normie-status").hidden = !special;
   by("normie-default-controls").hidden = special && !normie && !evalRun;
   extra.hidden = !special;
   by("normie-fields").hidden = !normie && !evalRun;
   by("normie-eval-grid").hidden = !evalRun;
   by("normie-flag-row").hidden = !normie;
   by("normie-standard").hidden = !standardSuite;
-  by("normie-run").hidden = !normie && !evalRun;
   for (const id of hiddenFields) {
     const control = by(id);
     const label = control.closest("label");
@@ -279,8 +289,8 @@ function sharedChoices() {
   }
   refreshModels();
   showDefaultControls();
-  by("createButton").textContent=(normie||evalRun)?"Preview benchmark run":"View suite details";
-  by("createButton").disabled=(normie||evalRun) && (!catalog || !model.value || !gpu.value || !backend.value);
+  if (normie || evalRun) updateQueueButton();
+  else by("createButton").textContent = "View suite details";
   if (standardSuite) {
     by("normie-standard").textContent=standardSuite[1]+" · "+standardSuite[2]+
       (evalRun?". Generated code is evaluated in an isolated local worker.":
@@ -330,26 +340,31 @@ form.onsubmit = async event => {
     location.assign("http://10.10.0.202/standardized-benchmarks");
     return;
   }
-  clearPlan();
+  if (busy) return;
+  const revision = previewRevision;
+  busy = true;
+  updateQueueButton();
   try {
+    if (requestFingerprint && previewModel) {
+      const response = await request({...previewModel,op:previewKind+"-run",fingerprint:requestFingerprint});
+      clearPlan();
+      describe(response.message);
+      return;
+    }
     const data=selection();
     previewKind=isEval()?"normiebench-standard":"normiebench";
     const preview=await request({...data,op:previewKind+"-preview"});
+    if (revision !== previewRevision) return;
     requestFingerprint=preview.fingerprint;
     previewModel=data;
     by("normie-plan").textContent=JSON.stringify(preview.plans || preview.plan,null,2);
     by("normie-plan").hidden=false;
-    by("normie-run").disabled=false;
-    describe("Review the exact workload, command and queue placement. Results will stay on HAL.");
+    describe("Review the workload below, then choose Queue reviewed benchmark.");
   } catch(error) { describe(error.message); }
-};
-by("normie-run").onclick=async()=>{
-  if (!requestFingerprint || !previewModel) return;
-  try {
-    const response=await request({...previewModel,op:previewKind+"-run",fingerprint:requestFingerprint});
-    clearPlan();
-    describe(response.message);
-  } catch(error) { describe(error.message); }
+  finally {
+    busy = false;
+    if (suite.value==="normiebench" || isEval()) updateQueueButton();
+  }
 };
 function showImport(applied, ignored) {
   const notes=by("normie-import-notes");
