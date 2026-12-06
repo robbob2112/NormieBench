@@ -34,3 +34,19 @@ HAL integration is in `hal/`. It uses the existing installed-model catalog,
 hardware inventory, and authenticated benchmark-control broker. The worker
 enters a separate network namespace and uses files already on HAL. Published
 report downloads are available through the signed-in benchmark page.
+
+## Public leaderboard reference results
+
+`runner/prepare_public.py` prepares a separate result from a source-built
+`b10173` Vulkan engine and the exact two reference model shards. Run it
+inside the same network isolation used for local benchmarks. It checks the
+engine digest, model digests, selected accelerator count, and reported engine
+build. Use a private pseudonym beginning with `nb-` for the public API's
+required machine identifier. HAL keeps this payload separate from the local
+report.
+
+`node scripts/review-public-result.mjs <payload.json>` validates against the
+checked-in upstream worker and shows the exact destination, bytes and digest.
+It uses no network by default. With `--send`, it requires an interactive
+`SEND` confirmation and transmits those same bytes. Live server acceptance
+may also depend on its deployed worker and publication checks.

@@ -25,7 +25,7 @@ def interrupted(signum, frame):
 
 def main(effective):
     sys.path.insert(0, "/usr/local/libexec")
-    from normiebench_control import dispatch
+    from normiebench_control import dispatch, REPORTS
 
     loader = importlib.util.spec_from_file_location("queue_controller", "/usr/local/libexec/hal-benchmark-control.py")
     controller = importlib.util.module_from_spec(loader)
@@ -36,14 +36,18 @@ def main(effective):
     signal.signal(signal.SIGTERM, interrupted)
     output = effective.with_name("results.json")
     try:
-        dispatch(request, controller, queue_worker=True)
+        result = dispatch(request, controller, queue_worker=True)
     except (Exception, KeyboardInterrupt) as error:
         output.write_text(json.dumps({"error":str(error) or "Benchmark interrupted"}), encoding="utf-8")
         return 1
-    row = {"model":request["model"], "gpu":spec["gpu"], "backend":request["backend"],
-           "streams":1, "rate":None, "settings":spec["label"],
-           "report_url":"/llama/benchmark-results#normiebench-reports"}
-    output.write_text(json.dumps({"rows":[row]}), encoding="utf-8")
+    rows = []
+    for name in result["reports"]:
+        report = json.loads((REPORTS / name).read_text(encoding="utf-8"))
+        row = {"model":request["model"], "gpu":spec["gpu"], "backend":request["backend"],
+               "streams":1, "rate":report.get("scores", {}).get("generation_tokens_per_second"),
+               "settings":spec["label"], "report_url":"/llama/benchmark-results#"+name}
+        rows.append(row)
+    output.write_text(json.dumps({"rows":rows,"local_reports":result["reports"]}), encoding="utf-8")
     return 0
 
 

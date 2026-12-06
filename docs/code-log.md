@@ -15,3 +15,5 @@
 - Restored dropdown tuning controls. Default labels show the settings from the selected local suite, and valid JSON imports can add options beyond the presets.
 - Added persistent model defaults scoped by suite and backend, a table showing saved settings, and controls to save or reset a selection. Defaults are resolved separately from display labels.
 - Restored durable queue placement, scheduling, and optional cooldowns for local suites. The queue checks the approved fingerprint again at launch.
+- Added offline preparation and worker validation for public reference payloads from the exact source-built Vulkan engine. The sender remains a separate, explicitly confirmed command.
+- Backported the upstream EvalPlus `find_zero` test accounting fix in the isolated grader. Its reference now passes the base tests and still fails the published plus oracle. MBPP+ passed 378/378 reference answers with the documented 8 GiB per-process limit, within a bounded grading service.

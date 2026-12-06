@@ -131,8 +131,11 @@ function render(name, report, preview) {
   panel.append(button("Download local report JSON", () => download(name, JSON.stringify(report,null,2)+"\n")));
   if (preview) {
     const review = node("details");
+    const isPublic = preview.receiver === "https://normiebench.com/results";
     review.append(node("summary","Review the exact optional submission payload"),
-      node("p","These bytes are for the Python report receiver. The public leaderboard requires a separately qualified run."),
+      node("p",isPublic ? "Destination: "+preview.receiver+
+        ". The bundled review-public-result script submits these bytes only after you type SEND." :
+        "These bytes are for the Python report receiver. The public leaderboard requires a separately qualified run."),
       node("p","SHA-256 "+preview.sha256),node("pre", preview.body),
       button("Download exact payload", () => download(name.replace(/\.json$/, "-payload.json"),preview.body)));
     panel.append(review);

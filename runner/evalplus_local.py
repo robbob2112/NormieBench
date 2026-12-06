@@ -166,6 +166,25 @@ def evaluate(directory, dataset, dataset_name):
         cache=directory/"cache/evalplus"
         cache.mkdir(parents=True)
         shutil.copyfile(CACHE/dataset_name,cache/dataset_name)
+        if dataset == "humaneval":
+            oracle = next(VENV.glob("lib/python*/site-packages/evalplus/eval/__init__.py"))
+            fixed = directory / "evalplus-oracle.py"
+            source = oracle.read_text(encoding="utf-8")
+            assertion = "                            assert abs(_poly(*inp, out)) <= atol\n"
+            missing = assertion + "                            continue\n"
+            corrected = assertion + (
+                "                            details[i] = True\n"
+                "                            progress.value += 1\n"
+                "                            continue\n"
+            )
+            # Backport the upstream find_zero accounting fix without modifying the installed grader.
+            if source.count(missing) == 1:
+                fixed.write_text(source.replace(missing, corrected), encoding="utf-8")
+                command += ["--ro-bind", str(fixed), "/evalplus/"+str(oracle.relative_to(VENV))]
+            elif source.count(corrected) != 1:
+                raise RuntimeError("Unexpected EvalPlus find_zero oracle implementation")
+        if dataset == "mbpp":
+            command += ["--setenv", "EVALPLUS_MAX_MEMORY_BYTES", str(8 * 1024**3)]
         command += ["/evalplus/bin/python","-m","evalplus.evaluate","--dataset",dataset,
                     "--samples","/work/samples.jsonl","--parallel","4"]
     with (directory/"evaluation.log").open("w",encoding="utf-8") as log:
@@ -238,6 +257,10 @@ def main():
     result={"runner":"HAL local coding benchmark","started_at":started,"status":"failed","suite":name,
             "dataset_version":version,"model":config["model"],"settings":config["tuning"],
             "publication":"local-only","results":[]}
+    if dataset == "humaneval":
+        result["grader_policy"] = "EvalPlus with upstream find_zero result accounting fix"
+    if dataset == "mbpp":
+        result["grader_policy"] = "EvalPlus with 8 GiB per-process address-space limit"
     try:
         if dataset == "livecodebench":
             tasks = list(live_prompts())

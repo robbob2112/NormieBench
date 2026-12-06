@@ -263,7 +263,7 @@ def queue_suite(data, controller):
         existing = controller.groups()
         ordered = existing + [jobs] if placement == "end" else [jobs] + existing
         controller.rewrite(ordered)
-    return {"message":"Added the reviewed local benchmark to HAL’s queue."}
+    return {"message":"Added the reviewed local benchmark to HAL’s queue.", "pair_id":pair}
 
 
 def dispatch(data, controller, queue_worker=False):
@@ -283,7 +283,18 @@ def dispatch(data, controller, queue_worker=False):
             from review_upload import payload_bytes
 
             body = payload_bytes(report)
-            review = {"body":body.decode("ascii"),"sha256":hashlib.sha256(body).hexdigest()}
+            review = {"body":body.decode("ascii"),"sha256":hashlib.sha256(body).hexdigest(),
+                      "receiver":"compatible Python report receiver"}
+        if report.get("public_payload_sha256"):
+            submission = path.with_suffix(".submission.json")
+            if submission.resolve(strict=True) != submission or submission.stat().st_size > 100_000:
+                raise ValueError("Invalid public payload file")
+            body = submission.read_bytes()
+            signature = hashlib.sha256(body).hexdigest()
+            if signature != report["public_payload_sha256"]:
+                raise ValueError("The reviewed public payload differs from the approved file")
+            review = {"body":body.decode("ascii"),"sha256":signature,
+                      "receiver":"https://normiebench.com/results"}
         return {"report": report, "review": review}
     current_gpus = gpus()
     if operation == "normiebench-gpus":
@@ -336,9 +347,10 @@ def dispatch(data, controller, queue_worker=False):
     if operation != "normiebench-run" or data.get("fingerprint") != fingerprint:
         raise ValueError("Review and approve the exact plan before starting")
     if queue_worker:
+        reports = []
         for run, verified in zip(runs, fingerprints):
-            subprocess.run(sandbox(run, verified), stdin=subprocess.DEVNULL, check=True)
-        return {}
+            reports.extend(queue_reports(sandbox(run, verified)))
+        return {"reports":reports}
     if "placement" in data:
         return queue_suite(data, controller)
     with LOCK:
@@ -356,6 +368,16 @@ def dispatch(data, controller, queue_worker=False):
 
 def active():
     return bool((GROUP and GROUP.is_alive()) or (PROCESS and PROCESS.poll() is None))
+
+
+def queue_reports(command):
+    process = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True)
+    print(process.stdout, flush=True)
+    process.check_returncode()
+    return [Path(match).name for match in re.findall(
+        r"/var/lib/hal-benchmarks/normiebench/normiebench-[0-9]{8}T[0-9]{6}Z-[0-9a-f]{10}\.json",
+        process.stdout)]
 
 
 def physical_cores():
@@ -424,11 +446,11 @@ def standard_dispatch(data, available_models, current_gpus, controller, queue_wo
         unit = "hal-local-eval-" + uuid.uuid4().hex
         command, path = standard_command(config)
         try:
-            subprocess.run(command[:1] + ["--unit="+unit] + command[1:], check=True)
+            reports = queue_reports(command[:1] + ["--unit="+unit] + command[1:])
         finally:
             subprocess.run(["systemctl", "stop", unit], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
             Path(path).unlink(missing_ok=True)
-        return {}
+        return {"reports":reports}
     if "placement" in data:
         return queue_suite(data, controller)
     with LOCK:
@@ -450,4 +472,5 @@ def standard_command(config):
     return ["/usr/bin/systemd-run", "--wait", "--collect", "--pipe",
             "--property=User=codex", "--property=PrivateNetwork=yes", "--property=IPAddressDeny=any",
             "--property=IPAddressAllow=localhost", "--property=RuntimeMaxSec=21600",
+            "--property=MemoryMax=12G",
             str(EVALPLUS), str(ROOT / "runner/evalplus_local.py"), "--plan", path], path
