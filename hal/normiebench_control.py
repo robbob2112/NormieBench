@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import uuid
 
 ROOT = Path("/opt/normiebench")
 REPORTS = Path("/var/lib/hal-benchmarks/normiebench")
@@ -227,7 +228,45 @@ def sandbox(selected, fingerprint):
     return command
 
 
-def dispatch(data, controller):
+def queue_suite(data, controller):
+    if not controller.mutable():
+        raise ValueError("The HAL queue worker is not ready")
+    placement = data["placement"]
+    if placement not in {"now", "start", "end"}:
+        raise ValueError("Choose NOW, START of queue or END of queue")
+    ids = data.get("gpus", [])
+    gpu = "both" if len(ids) == 2 else {
+        "0000:04:00.0": "b65", "0000:09:00.0": "b65-1"
+    }.get(ids[0] if ids else "", "cpu")
+    pair = uuid.uuid4().hex
+    request = {key: data[key] for key in (
+        "op", "suite", "model", "backend", "gpus", "flags", "compare",
+        "split", "split_mode", "tuning", "fingerprint"
+    ) if key in data}
+    spec = {"version":1, "kind":"benchmark", "profile":"local-suite", "pair_id":pair,
+            "model":data["model"], "gpu":gpu, "request":request,
+            "timeout_seconds":21600 if data["op"] == "normiebench-standard-run" else 7200,
+            "label":data.get("suite", "NormieBench") + " · " + data["model"]}
+    if placement != "now" and data.get("not_before"):
+        spec["not_before"] = data["not_before"]
+    controller.worker.validate(spec)
+    jobs = [(controller.Q.pending / f"new-local-suite-{pair[:10]}.json", spec)]
+    if gpu != "cpu" and data.get("cooldown_seconds", 0):
+        cooldown = {"version":1,"kind":"cooldown","gpu":gpu,"pair_id":pair,
+                    "target_c":"previous-start","timeout_seconds":data["cooldown_seconds"]}
+        if "not_before" in spec:
+            cooldown["not_before"] = spec["not_before"]
+        controller.worker.validate(cooldown)
+        jobs.append((controller.Q.pending / f"new-local-cooldown-{pair[:10]}.json", cooldown))
+    with controller.worker.schedule_lock(controller.Q.root):
+        controller.recover_rewrite()
+        existing = controller.groups()
+        ordered = existing + [jobs] if placement == "end" else [jobs] + existing
+        controller.rewrite(ordered)
+    return {"message":"Added the reviewed local benchmark to HAL’s queue."}
+
+
+def dispatch(data, controller, queue_worker=False):
     global PROCESS, GROUP
     operation = data["op"]
     if operation == "normiebench-report":
@@ -273,7 +312,7 @@ def dispatch(data, controller):
     if operation in {"normiebench-save-defaults", "normiebench-reset-defaults"}:
         return store_defaults(data, available_models, current_gpus, controller)
     if operation in {"normiebench-standard-preview", "normiebench-standard-run"}:
-        return standard_dispatch(data, available_models, current_gpus, controller)
+        return standard_dispatch(data, available_models, current_gpus, controller, queue_worker)
     selected = settings(data, available_models, current_gpus)
     key = defaults_key(dict(data, suite="normiebench"))
     selected.flag = merge_flags(model_defaults().get(key, {}).get("flags", []), selected.flag)
@@ -296,6 +335,12 @@ def dispatch(data, controller):
         return {**plans, "fingerprint": fingerprint, "model": data["model"], "gpus": data.get("gpus", [])}
     if operation != "normiebench-run" or data.get("fingerprint") != fingerprint:
         raise ValueError("Review and approve the exact plan before starting")
+    if queue_worker:
+        for run, verified in zip(runs, fingerprints):
+            subprocess.run(sandbox(run, verified), stdin=subprocess.DEVNULL, check=True)
+        return {}
+    if "placement" in data:
+        return queue_suite(data, controller)
     with LOCK:
         if active():
             raise ValueError("A NormieBench run is already active")
@@ -351,7 +396,7 @@ def coding_tuning(tune, defaults):
     return tuning
 
 
-def standard_dispatch(data, available_models, current_gpus, controller):
+def standard_dispatch(data, available_models, current_gpus, controller, queue_worker=False):
     global PROCESS
     import_path(ROOT / "runner")
     import evalplus_local
@@ -375,18 +420,34 @@ def standard_dispatch(data, available_models, current_gpus, controller):
         return {"plan": config, "fingerprint": fingerprint}
     if data.get("fingerprint") != fingerprint:
         raise ValueError("Review the exact standardized plan before starting")
+    if queue_worker:
+        unit = "hal-local-eval-" + uuid.uuid4().hex
+        command, path = standard_command(config)
+        try:
+            subprocess.run(command[:1] + ["--unit="+unit] + command[1:], check=True)
+        finally:
+            subprocess.run(["systemctl", "stop", unit], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            Path(path).unlink(missing_ok=True)
+        return {}
+    if "placement" in data:
+        return queue_suite(data, controller)
     with LOCK:
         if active() or controller.running():
             raise ValueError("A benchmark is already active")
-        REPORTS.mkdir(exist_ok=True)
-        descriptor, path = tempfile.mkstemp(dir=REPORTS, prefix=".evalplus-plan-", suffix=".json")
-        with os.fdopen(descriptor, "w", encoding="utf-8") as destination:
-            json.dump(config, destination, allow_nan=False)
-        os.chmod(path, 0o644)
+        command, _ = standard_command(config)
         with (REPORTS / "last-evalplus.log").open("w", encoding="utf-8") as log:
-            PROCESS = subprocess.Popen(["/usr/bin/systemd-run", "--wait", "--collect", "--pipe",
-                "--property=User=codex", "--property=PrivateNetwork=yes", "--property=IPAddressDeny=any",
-                "--property=IPAddressAllow=localhost", "--property=RuntimeMaxSec=21600",
-                str(EVALPLUS), str(ROOT / "runner/evalplus_local.py"), "--plan", path],
+            PROCESS = subprocess.Popen(command,
                 stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
     return {"message":"Started the local coding benchmark. Model requests are restricted to loopback."}
+
+
+def standard_command(config):
+    REPORTS.mkdir(exist_ok=True)
+    descriptor, path = tempfile.mkstemp(dir=REPORTS, prefix=".evalplus-plan-", suffix=".json")
+    with os.fdopen(descriptor, "w", encoding="utf-8") as destination:
+        json.dump(config, destination, allow_nan=False)
+    os.chmod(path, 0o644)
+    return ["/usr/bin/systemd-run", "--wait", "--collect", "--pipe",
+            "--property=User=codex", "--property=PrivateNetwork=yes", "--property=IPAddressDeny=any",
+            "--property=IPAddressAllow=localhost", "--property=RuntimeMaxSec=21600",
+            str(EVALPLUS), str(ROOT / "runner/evalplus_local.py"), "--plan", path], path

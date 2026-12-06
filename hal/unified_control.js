@@ -35,18 +35,13 @@ const pci = {"b65":"0000:04:00.0", "b65-1":"0000:09:00.0"};
 const gpuAddress = value => pci[value] || (value?.startsWith("normie-pci:") ? value.slice(11) : null);
 const gpuOption = address => Object.keys(pci).find(key=>pci[key]===address) || "normie-pci:"+address;
 const extra = by("normie-extra");
-const hiddenFields = ["duration","minutes","parallel","placement","schedule","cooldown","rearPercent"];
+const hiddenFields = ["duration","minutes","parallel","rearPercent"];
 let catalog = null;
 let requestFingerprint = null;
 let previewModel = null;
 let previewKind = null;
 const isEval = () => (catalog?.runnable_standard_suites||[]).includes(suite.value);
 const savedDefaults = () => catalog?.model_defaults?.[JSON.stringify([suite.value,model.value,backend.value])];
-
-function emphasizeDefault(field) {
-  field.options[0].style.fontWeight = "bold";
-  field.style.fontWeight = field.value === "" ? "bold" : "";
-}
 
 function numericBounds(key, coding) {
   const [, minimum, maximum] = numericChoices[key];
@@ -71,8 +66,7 @@ function showTuningChoices(coding) {
   const defaults = {...(coding ? catalog?.coding_defaults : catalog?.normiebench_defaults), ...overrides};
   defaults.gpu_layers ??= backend.value==="cpu" ? 0 : 99;
   function label(key) {
-    const title = Object.hasOwn(overrides,key) ? "★ Saved default" : "★ Default";
-    return defaults[key] === undefined ? title+" (backend)" : title+" ("+defaults[key]+")";
+    return defaults[key] === undefined ? "Backend default" : defaults[key]+" (default)";
   }
   for (const [key, [choices]] of Object.entries(numericChoices)) {
     const field = by("normie-knob-"+key);
@@ -82,12 +76,10 @@ function showTuningChoices(coding) {
     field.replaceChildren(new Option(label(key), ""),
       ...Array.from(values).sort((a,b)=>a-b).map(value=>new Option(String(value),String(value))));
     if (current !== null) field.value = String(current);
-    emphasizeDefault(field);
   }
   for (const key of ["kv", "flash", "load_mode", "sycl_graph", "sycl_xmx"]) {
     const field = by("normie-knob-"+key);
     field.options[0].text = label(key);
-    emphasizeDefault(field);
   }
 }
 
@@ -168,6 +160,8 @@ function selection() {
   const selected = value==="both"||value==="compare" ? Object.values(pci) : (address ? [address] : []);
   const data = {
     model:model.value, backend:backend.value, gpus:selected, compare:value==="compare",
+    placement:by("placement").value, cooldown_seconds: Number(by("cooldown").value)*60,
+    not_before: by("schedule").value ? new Date(by("schedule").value).toISOString() : "",
     split:value==="both"?by("normie-split").value.trim():"",
     split_mode:by("normie-mode").value, flags:preferences()
   };
@@ -225,14 +219,16 @@ function sharedChoices() {
     for (const field of by("advanced").querySelectorAll("select:not([multiple])")) {
       if (field.options[0].value === "") {
         const stored = savedDefaults()?.tuning?.[field.name];
-        field.options[0].text = stored === undefined ? "★ "+field.options[0].text : "★ Saved default ("+stored+")";
-        emphasizeDefault(field);
+        if (stored !== undefined) field.options[0].text = stored+" (default)";
       }
     }
     showDefaultControls();
     return;
   }
   gpu.disabled=false;backend.disabled=false;suite.disabled=false;
+  by("placement").disabled=false;
+  by("schedule").disabled=by("placement").value==="now";
+  by("cooldown").disabled=gpu.value==="cpu";
   const discovered = new Map((catalog?.gpus ?? []).map(device=>[device.id,device]));
   for (const device of discovered.values()) {
     const value=gpuOption(device.id);
@@ -298,12 +294,7 @@ for (const id of ["model","gpu","backend","suite","placement"]) by(id).onchange=
   clearPlan();
   sharedChoices();
 };
-form.addEventListener("input",event=>{
-  clearPlan();
-  if (event.target.matches("select:not([multiple])") && event.target.options[0]?.text.startsWith("★")) {
-    emphasizeDefault(event.target);
-  }
-});
+form.addEventListener("input",clearPlan);
 
 function clearTuningOverrides() {
   for (const key of new Set([...knobs,...evalKnobs])) by("normie-knob-"+key).value = "";
@@ -349,7 +340,7 @@ form.onsubmit = async event => {
     by("normie-plan").textContent=JSON.stringify(preview.plans || preview.plan,null,2);
     by("normie-plan").hidden=false;
     by("normie-run").disabled=false;
-    describe("Review the exact workload and command. Results will stay on HAL.");
+    describe("Review the exact workload, command and queue placement. Results will stay on HAL.");
   } catch(error) { describe(error.message); }
 };
 by("normie-run").onclick=async()=>{
