@@ -50,3 +50,18 @@ def integrate(html, script, date_helpers):
                           " halBenchmarkDateGroups(history,runs,run=>run.recorded_at,group=>group.map(run=>boxes.get(run)));\n"
                           " historySignature=signature;")
     return html, date_helpers.rstrip() + "\n\n" + script
+
+
+def authenticated_report_redirect(server, base_url):
+    anchor = "    def do_GET(self):\n        url=urllib.parse.urlsplit(self.path)\n"
+    handler = (
+        "        if url.path == '/llama/benchmark-results':\n"
+        "            self.send_response(307)\n"
+        f"            self.send_header('Location', {base_url + '/llama/benchmark-results'!r})\n"
+        "            self.send_header('Content-Length', '0')\n"
+        "            self.end_headers()\n"
+        "            return\n"
+    )
+    if handler in server:
+        return server
+    return replace_once(server, anchor, anchor + handler)

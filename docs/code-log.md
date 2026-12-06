@@ -20,3 +20,4 @@
 - Enabled explicit public submission from the authenticated report page after the operator reviews the exact payload and types SEND. HAL records an attempt receipt before transmitting to avoid automated duplicates.
 - Kept the primary Queue action above the expanded command preview so it stays in view.
 - Grouped AI Benchmarks history, trials, and saved reports by HAL date with the current date expanded by default. Undated historical entries have a separate group.
+- Redirected old HTTP report paths to the authenticated results page and kept direct links to saved queue results.
