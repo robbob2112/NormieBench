@@ -1,5 +1,7 @@
 # NormieBench Python port
 
+The original code was obtained from [normiebench.com](https://normiebench.com/). Upstream source is available in the [NormieBench GitLab project](https://gitlab.com/brando69/normiebench). This branch rewrites the benchmark runner in Python.
+
 NormieBench measures local LLM throughput and completion time with llama-bench.
 This branch runs the imported five-workload profile using Python's standard
 library. Use a local GGUF model and a compatible local engine.
