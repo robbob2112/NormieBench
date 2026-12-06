@@ -119,6 +119,7 @@ function render(name, report, preview) {
     ["Backend", backend], ["Engine backends reported", run.backends || null],
     ["Execution", plan.split ? (run.split_mode ?? "split")+" · "+plan.split : devices.length===1 ? "Single device" : null],
     ["Suite profile or dataset", plan.profile ?? report.dataset_version],
+    ...(report.grader_policy ? [["Grader policy",report.grader_policy]] : []),
     ["Runner", report.runner],
     ["llama.cpp build", run.build_number !== undefined ? run.build_number+" · "+run.build_commit : null],
     ["Effective settings", run.n_threads ? run.n_threads+" threads · "+run.n_gpu_layers+" GPU layers · "+
@@ -133,11 +134,38 @@ function render(name, report, preview) {
     const review = node("details");
     const isPublic = preview.receiver === "https://normiebench.com/results";
     review.append(node("summary","Review the exact optional submission payload"),
-      node("p",isPublic ? "Destination: "+preview.receiver+
-        ". The bundled review-public-result script submits these bytes only after you type SEND." :
+      node("p",isPublic ? "Destination "+preview.receiver+". Review the exact bytes below." :
         "These bytes are for the Python report receiver. The public leaderboard requires a separately qualified run."),
       node("p","SHA-256 "+preview.sha256),node("pre", preview.body),
       button("Download exact payload", () => download(name.replace(/\.json$/, "-payload.json"),preview.body)));
+    if (isPublic) {
+      const label = node("label","Type SEND to approve");
+      const approval = node("input");
+      approval.autocomplete = "off";
+      label.append(approval);
+      const receipt = node("p");
+      receipt.setAttribute("role", "status");
+      const send = button("Submit approved result", async () => {
+        if (approval.value !== "SEND") return;
+        send.disabled = true;
+        approval.disabled = true;
+        try {
+          const reply = await broker({op:"normiebench-submit-public",name,
+            approval:approval.value,sha256:preview.sha256});
+          receipt.textContent = reply.message;
+          if (reply.result_url?.startsWith("https://normiebench.com/#")) {
+            const link = node("a"," Open public result");
+            link.href = reply.result_url;
+            receipt.append(link);
+          }
+        } catch(error) { receipt.textContent = error.message; }
+        approval.value = "";
+        approval.disabled = false;
+      });
+      send.disabled = true;
+      approval.oninput = () => { send.disabled = approval.value !== "SEND"; };
+      review.append(label,send,receipt);
+    }
     panel.append(review);
   }
   panel.hidden = false;

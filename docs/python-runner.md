@@ -45,6 +45,10 @@ build. Use a private pseudonym beginning with `nb-` for the public API's
 required machine identifier. HAL keeps this payload separate from the local
 report.
 
+On HAL, open that report, expand the exact submission payload, review the
+destination and the JSON, then type `SEND` to enable the submit button.
+HAL saves a receipt for that payload before attempting the external request.
+
 `node scripts/review-public-result.mjs <payload.json>` validates against the
 checked-in upstream worker and shows the exact destination, bytes and digest.
 It uses no network by default. With `--send`, it requires an interactive

@@ -171,7 +171,7 @@ function selection() {
   const data = {
     model:model.value, backend:backend.value, gpus:selected, compare:value==="compare",
     placement:by("placement").value, cooldown_seconds: Number(by("cooldown").value)*60,
-    not_before: by("schedule").value ? new Date(by("schedule").value).toISOString() : "",
+    not_before: by("placement").value!=="now" ? scheduled(by("schedule").value) : null,
     split:value==="both"?by("normie-split").value.trim():"",
     split_mode:by("normie-mode").value, flags:preferences()
   };
@@ -349,6 +349,7 @@ form.onsubmit = async event => {
       const response = await request({...previewModel,op:previewKind+"-run",fingerprint:requestFingerprint});
       clearPlan();
       describe(response.message);
+      refresh();
       return;
     }
     const data=selection();

@@ -269,7 +269,7 @@ def queue_suite(data, controller):
 def dispatch(data, controller, queue_worker=False):
     global PROCESS, GROUP
     operation = data["op"]
-    if operation == "normiebench-report":
+    if operation in {"normiebench-report","normiebench-submit-public"}:
         name = data.get("name", "")
         if not isinstance(name, str) or not REPORT.fullmatch(name):
             raise ValueError("Choose a saved NormieBench report")
@@ -277,6 +277,13 @@ def dispatch(data, controller, queue_worker=False):
         if path.resolve(strict=True) != path or path.stat().st_size > 500000:
             raise ValueError("Invalid report file")
         report = json.loads(path.read_text(encoding="utf-8"))
+        if operation == "normiebench-submit-public":
+            if not report.get("public_payload_sha256"):
+                raise ValueError("Choose a result with a reviewed public payload")
+            import_path(ROOT / "runner")
+            from public_submission import submit
+
+            return submit(report, path, data.get("approval"), data.get("sha256"))
         review = None
         if report.get("runner") == "NormieBench Python":
             import_path(ROOT / "runner")
@@ -286,13 +293,10 @@ def dispatch(data, controller, queue_worker=False):
             review = {"body":body.decode("ascii"),"sha256":hashlib.sha256(body).hexdigest(),
                       "receiver":"compatible Python report receiver"}
         if report.get("public_payload_sha256"):
-            submission = path.with_suffix(".submission.json")
-            if submission.resolve(strict=True) != submission or submission.stat().st_size > 100_000:
-                raise ValueError("Invalid public payload file")
-            body = submission.read_bytes()
-            signature = hashlib.sha256(body).hexdigest()
-            if signature != report["public_payload_sha256"]:
-                raise ValueError("The reviewed public payload differs from the approved file")
+            import_path(ROOT / "runner")
+            from public_submission import reviewed_payload
+
+            body, signature = reviewed_payload(report, path)
             review = {"body":body.decode("ascii"),"sha256":signature,
                       "receiver":"https://normiebench.com/results"}
         return {"report": report, "review": review}
