@@ -196,12 +196,19 @@ async function refreshReports() {
     const state = await broker({op:"normiebench-state"});
     note.textContent = state.reports.length ? "Open a saved report to review its measurements and optional submission payload."
       : "No local reports have been saved yet.";
-    files.replaceChildren(...state.reports.map(name => {
-      const item = node("li");
-      item.append(button(name, () => openReport(name)));
-      return item;
-    }));
     const name = location.hash.slice(1);
+    halBenchmarkDateGroups(files,state.reports,file=>{
+      const stamp = file.match(/-(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z-/);
+      return stamp ? `${stamp[1]}-${stamp[2]}-${stamp[3]}T${stamp[4]}:${stamp[5]}:${stamp[6]}Z` : null;
+    }, names=>{
+      const list = node("ul");
+      list.append(...names.map(file=>{
+        const item = node("li");
+        item.append(button(file,()=>openReport(file)));
+        return item;
+      }));
+      return [list];
+    },name);
     if (state.reports.includes(name)) await openReport(name);
   } catch (error) {
     note.textContent = error.message;

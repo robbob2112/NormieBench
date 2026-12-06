@@ -19,3 +19,4 @@
 - Backported the upstream EvalPlus `find_zero` test accounting fix in the isolated grader. Its reference now passes the base tests and still fails the published plus oracle. MBPP+ passed 378/378 reference answers with the documented 8 GiB per-process limit, within a bounded grading service.
 - Enabled explicit public submission from the authenticated report page after the operator reviews the exact payload and types SEND. HAL records an attempt receipt before transmitting to avoid automated duplicates.
 - Kept the primary Queue action above the expanded command preview so it stays in view.
+- Grouped AI Benchmarks history, trials, and saved reports by HAL date with the current date expanded by default. Undated historical entries have a separate group.
