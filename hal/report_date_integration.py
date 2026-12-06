@@ -1,10 +1,10 @@
 """Add date grouping to the existing HAL AI Benchmarks views."""
 
-ARCHIVED_LOCAL_LINKS = """
+ARCHIVED_LOCAL_LINKS = r"""
  for(const name of run.local_reports||[]){
   if(!/^normiebench-\d{8}T\d{6}Z-[0-9a-f]{10}\.json$/.test(name))continue;
   const link=text('a','Open local benchmark report');
-  link.href='/llama/benchmark-results#'+name;
+  link.href=(signedInResults?'':'https://'+location.hostname+':8443')+'/llama/benchmark-results#'+name;
   box.append(link);
  }"""
 
