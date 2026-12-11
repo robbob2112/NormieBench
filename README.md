@@ -29,8 +29,23 @@ curl -fsSL https://normiebench.com/run.sh | bash
 Auto selects a supported GPU or falls back to CPU. Set
 `NORMIEBENCH_DEVICE=cpu` or `gpu` to request one explicitly. Set
 `NORMIEBENCH_GPU_INDEX=1` to select the second accelerator on a multi-GPU
-system. Set `NORMIEBENCH_NO_SUBMIT=1` for a local-only run with diagnostics
-disabled.
+system.
+
+<!-- Codex: Document the source runner's consent and output options separately from the upstream downloads. -->
+### Rust runner built from this repository
+
+Results are saved locally by default. The runner prints the saved path. After
+reviewing that JSON file, pass its path to `normiebench --submit-result FILE` to
+send it to the public leaderboard service. The upload receipt says whether the
+result was published or held for review. Community measurements are self-reported.
+
+Use `--json` to write one result document to stdout with progress on stderr.
+Use `--report-crash` to opt in to sending the runner version and failure stage
+if the run fails. Set `NORMIEBENCH_NO_SUBMIT=1` to block both kinds of uploads.
+
+The one-command launchers above fetch builds from the upstream site. To use
+the runner described here, build it from this checkout with
+`cargo build --manifest-path runner/Cargo.toml --release --locked`.
 
 ## Standard v7 profile
 

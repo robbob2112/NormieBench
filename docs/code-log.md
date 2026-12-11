@@ -1,0 +1,10 @@
+# Development history
+
+## 2026-12-11
+
+<!-- Codex: Record the Rust runner changes and the reason for each group. -->
+- Made benchmark results local by default and added explicit submission of a reviewed file. The runner now distinguishes a published result from one held for review.
+- Made crash reporting opt-in and limited it to version and failure stage so error text and hardware details stay local.
+- Reserved stdout for the JSON result, with progress and status on stderr, so scripts can parse the output directly.
+- Added cache locks, staged engine extraction, and atomic result writes so simultaneous runs can share the cache and keep separate results.
+- Moved scoring, cache I/O, and submission into focused modules. Added checks for the published scoring profile, concurrent result writes, and submission receipts.

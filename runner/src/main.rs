@@ -4,8 +4,6 @@ use reqwest::blocking::Client;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    cmp::Ordering,
-    collections::BTreeMap,
     fs::{self, File, OpenOptions},
     io::{self, BufReader, BufWriter, Read, Write},
     path::{Path, PathBuf},
@@ -20,6 +18,13 @@ use std::{
 use sysinfo::{Disks, System};
 use uuid::Uuid;
 
+// Codex: Keep cache, scoring, and submission logic separate from benchmark orchestration.
+mod cache;
+mod scoring;
+mod submission;
+
+use scoring::{calculate_scores, find_row};
+
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const LLAMA_TAG: &str = "b10173";
 const LLAMA_COMMIT: &str = "e9fa0781f";
@@ -30,8 +35,6 @@ const MODEL_SHA256: &str = "dfce12e3862a5283ccfb88221b48480e58745165de856439950d
 const MODEL_SIZE: u64 = 4_683_073_632;
 const MODEL_TENSOR_SIZE: u64 = 4_677_120_000;
 const MODEL_PARAMETERS: u64 = 7_615_616_512;
-const SITE_URL: &str = "https://normiebench.com";
-const SUBMIT_URL: &str = "https://normiebench.com/results";
 const REF_PP: f64 = 100.0;
 const REF_TG: f64 = 10.0;
 const PROFILE_ID: &str = "nb-qwen25-7b-q4km-b10173-standard-v7";
@@ -90,9 +93,18 @@ struct Cli {
     #[arg(long)]
     single_gpu: bool,
 
-    /// do not upload the result. A local JSON result is always saved.
-    #[arg(long)]
+    // Codex: Keep the legacy local-only flag and require separate consent for each upload.
+    /// Disable all uploads, including explicitly requested diagnostics.
+    #[arg(long, conflicts_with_all = ["submit_result", "report_crash"])]
     no_submit: bool,
+
+    /// Submit the exact JSON from a saved managed run after reviewing the file.
+    #[arg(long, value_name = "FILE", exclusive = true)]
+    submit_result: Option<PathBuf>,
+
+    /// Send the version and error stage if this run fails.
+    #[arg(long)]
+    report_crash: bool,
 
     /// use an existing llama-bench executable instead of the managed download.
     #[arg(long)]
@@ -106,7 +118,7 @@ struct Cli {
     #[arg(long)]
     cache_dir: Option<PathBuf>,
 
-    /// print the final result as JSON in addition to saving it.
+    /// Write one JSON result to stdout. Progress and status go to stderr.
     #[arg(long)]
     json: bool,
 }
@@ -404,10 +416,13 @@ struct ResultDocument {
 }
 
 fn main() {
-    if let Err(error) = run() {
+    // Codex: Parse consent once so argument errors and local runs stay offline.
+    let cli = Cli::parse();
+    if let Err(error) = run(&cli) {
+        // Codex: Send progress and status to stderr so stdout can carry JSON.
         eprintln!("\nerror: {error:#}");
-        if crash_reporting_enabled() {
-            match submit_crash(&error) {
+        if cli.report_crash && !submission::uploads_disabled() {
+            match submission::submit_crash(&error) {
                 Ok(id) => eprintln!("Error report: {id}"),
                 Err(report_error) => {
                     eprintln!("Error report could not be sent: {report_error:#}")
@@ -418,18 +433,18 @@ fn main() {
     }
 }
 
-fn run() -> Result<()> {
-    let cli = Cli::parse();
+fn run(cli: &Cli) -> Result<()> {
+    // Codex: Upload only the reviewed file, without starting another benchmark.
+    if let Some(path) = &cli.submit_result {
+        return submission::submit_saved(path);
+    }
     let managed_engine = cli.engine.is_none();
     let managed_model = cli.model.is_none();
-    if (!managed_engine || !managed_model) && !cli.no_submit {
-        bail!("custom --engine or --model inputs require --no-submit");
-    }
     if cli.gpu_index > 64 {
         bail!("--gpu-index must be between 0 and 64");
     }
     let total_started = Instant::now();
-    print_banner(&cli);
+    print_banner(cli);
 
     let cache = cli
         .cache_dir
@@ -467,19 +482,20 @@ fn run() -> Result<()> {
         }
         None => backend_candidates(cli.device, &hardware)?,
     };
-    println!("CPU      {}", hardware.cpu);
-    println!("GPU      {}", hardware.gpu);
-    println!(
+    // Codex: Send progress and status to stderr so stdout can carry JSON.
+    eprintln!("CPU      {}", hardware.cpu);
+    eprintln!("GPU      {}", hardware.gpu);
+    eprintln!(
         "Memory   {:.1} GiB",
         hardware.ram_bytes as f64 / 1_073_741_824.0
     );
-    println!("Power    {}", hardware.power_source);
+    eprintln!("Power    {}", hardware.power_source);
     if hardware.power_source == "battery" {
         eprintln!(
             "Warning: battery power detected; this run will be saved locally but not ranked. Plug in the machine and rerun for a comparable result."
         );
     }
-    println!(
+    eprintln!(
         "Mode     {:?} -> {}",
         cli.device,
         describe_candidates(&candidates)
@@ -506,7 +522,7 @@ fn run() -> Result<()> {
         }
         match qualify_backend(
             &cache,
-            &cli,
+            cli,
             &hardware,
             &model,
             candidate,
@@ -540,7 +556,7 @@ fn run() -> Result<()> {
     let benchmark_threads = qualified.threads;
     let plan = qualified.plan;
     let telemetry = qualified.telemetry;
-    println!(
+    eprintln!(
         "Backend  {selected:?} / {} / {gpu_layers} offloaded layers / {benchmark_threads} threads",
         plan.label()
     );
@@ -562,7 +578,7 @@ Note: this run is CPU-only, but a GPU is present.
     hardware.gpu_memory_unified = device_memory.unified;
 
     if let Some(estimate) = estimate_measured_seconds(&qualified.warmup_rows, selected) {
-        println!(
+        eprintln!(
             "Estimated  about {} of measured work",
             format_duration(estimate)
         );
@@ -573,7 +589,7 @@ Note: this run is CPU-only, but a GPU is present.
         }
     }
     let benchmark_started = Instant::now();
-    println!("Running the fixed Standard benchmark...");
+    eprintln!("Running the fixed Standard benchmark...");
     let bench_args = [
         "-p", "2048", "-n", "128", "-pg", "512,256", "-pg", "2048,256", "-pg", "4096,256", "-r",
         "3",
@@ -594,7 +610,7 @@ Note: this run is CPU-only, but a GPU is present.
     let mut benchmark_attempts = 1;
     let first_scores = calculate_scores(&rows, variation_limit(selected))?;
     if !first_scores.stable {
-        println!(
+        eprintln!(
             "Score-basket variation was {:.2}% ({:.2}% spread); retrying once while the device is warm...",
             first_scores.basket_cv_percent, first_scores.basket_range_percent
         );
@@ -734,24 +750,18 @@ Note: this run is CPU-only, but a GPU is present.
         },
     };
 
-    let result_path = cache.join("last-result.json");
+    // Codex: Keep every run and reserve stdout for machine-readable output.
     let encoded = serde_json::to_vec_pretty(&result)?;
-    fs::write(&result_path, &encoded)?;
+    let result_path = cache::save_result(&cache, &encoded)?;
     print_result(&result, &result_path);
     if cli.json {
-        println!("{}", String::from_utf8_lossy(&encoded));
+        let mut stdout = io::stdout().lock();
+        stdout.write_all(&encoded)?;
+        stdout.write_all(b"\n")?;
+        stdout.flush()?;
     }
-
-    if !cli.no_submit {
-        match submit(&result) {
-            Ok(id) => {
-                println!("Uploaded  {id}");
-                println!("Result    {SITE_URL}/#{id}");
-            }
-            Err(error) => eprintln!("Upload failed; local result was kept: {error:#}"),
-        }
-    } else {
-        println!("Upload   disabled");
+    if managed_engine && managed_model && !cli.no_submit && !submission::uploads_disabled() {
+        eprintln!("Review the saved JSON before uploading it with --submit-result <FILE>.");
     }
     Ok(())
 }
@@ -806,7 +816,8 @@ fn qualify_backend(
     let threads = benchmark_thread_count(hardware, backend);
     let telemetry = start_telemetry(backend, cli.gpu_index);
     let warmup_started = Instant::now();
-    println!("\nWarming up {backend:?}...");
+    // Codex: Send progress and status to stderr so stdout can carry JSON.
+    eprintln!("\nWarming up {backend:?}...");
     let single_plan = DevicePlan::single(cli.gpu_index);
     let mut plan = approved_whole_machine_plan(cli, hardware, &engine, backend)
         .unwrap_or_else(|| single_plan.clone());
@@ -841,7 +852,7 @@ fn qualify_backend(
         // pin this machine at a lower layer count for the entire measured run
         // and permanently understate its score, so confirm the failure once
         // before walking the ladder down.
-        println!("Full offload did not start; confirming before reducing layers...");
+        eprintln!("Full offload did not start; confirming before reducing layers...");
         warmup = execute_bench(
             &engine,
             model,
@@ -880,7 +891,7 @@ fn qualify_backend(
         && (warmup.is_err() || warmup.as_ref().is_ok_and(|rows| !rows_report_gpu(rows)))
     {
         for &candidate in GPU_LAYER_CANDIDATES.iter().skip(1) {
-            println!("GPU memory fit: trying {candidate} offloaded layers...");
+            eprintln!("GPU memory fit: trying {candidate} offloaded layers...");
             let attempt = execute_bench(
                 &engine,
                 model,
@@ -897,7 +908,7 @@ fn qualify_backend(
             if attempt.as_ref().is_ok_and(|rows| rows_report_gpu(rows)) {
                 gpu_layers = candidate;
                 warmup = attempt;
-                println!("GPU memory fit: using {candidate} offloaded layers");
+                eprintln!("GPU memory fit: using {candidate} offloaded layers");
                 break;
             }
             warmup = attempt;
@@ -931,7 +942,7 @@ fn qualify_backend(
                     if let Some(candidate) = combined_warmup_seconds(rows) {
                         let honoured = rows.iter().all(|row| row.flash_attn == 1);
                         if honoured && candidate < reference * (1.0 - FLASH_ATTENTION_MARGIN) {
-                            println!(
+                            eprintln!(
                                 "Flash attention is {:.1}% faster here; enabling it.",
                                 (1.0 - candidate / reference) * 100.0
                             );
@@ -1001,13 +1012,14 @@ fn accelerated_fallback_hint(hardware: &Hardware) -> Option<String> {
 }
 
 fn print_banner(cli: &Cli) {
-    println!("normiebench {VERSION}");
-    println!("Universal Standard profile: {PROFILE_ID}");
-    println!(
+    // Codex: Send progress and status to stderr so stdout can carry JSON.
+    eprintln!("normiebench {VERSION}");
+    eprintln!("Universal Standard profile: {PROFILE_ID}");
+    eprintln!(
         "Model download is ~{:.2} GiB and is cached after the first run.\n",
         MODEL_SIZE as f64 / 1_073_741_824.0
     );
-    println!(
+    eprintln!(
         "Submission: {}. A local JSON result is always saved.\n",
         if cli.no_submit {
             "local only"
@@ -1667,7 +1679,7 @@ fn performance_cpu_sets() -> Option<(usize, Vec<u32>)> {
         cores: std::collections::BTreeSet<(u16, u8)>,
         processor_ids: Vec<u32>,
     }
-    let mut classes: BTreeMap<u8, CoreClass> = BTreeMap::new();
+    let mut classes = std::collections::BTreeMap::<u8, CoreClass>::new();
     let mut offset = 0_usize;
     let buffer_start = buffer.as_ptr().cast::<u8>();
     while offset + unit_size <= required as usize {
@@ -1890,7 +1902,8 @@ fn backend_candidates(policy: DevicePolicy, hardware: &Hardware) -> Result<Vec<B
                 if hip_runtime_available() {
                     candidates.push(Backend::Rocm);
                 } else {
-                    println!(
+                    // Codex: Send progress and status to stderr so stdout can carry JSON.
+                    eprintln!(
                         "Note      rocm skipped: it needs amd's hip {MIN_HIP_MAJOR} runtime, and \
                          the display driver only ships hip 6. using vulkan."
                     );
@@ -1941,17 +1954,20 @@ fn validate_model(path: &Path) -> Result<PathBuf> {
 
 fn provision_model(cache: &Path) -> Result<PathBuf> {
     let model_dir = cache.join("models").join(MODEL_REVISION);
+    // Codex: Only one process may resume or verify the shared model download.
+    let _lock = cache::lock(&model_dir, ".provision.lock")?;
     let path = model_dir.join(MODEL_FILE);
     let cached = MODEL_PARTS.iter().all(|part| {
         let part_path = model_dir.join(part.name);
         part_path.is_file() && verify_sha256(&part_path, part.sha256).is_ok()
     });
     if cached {
-        println!("Model    cached and verified");
+        // Codex: Send progress and status to stderr so stdout can carry JSON.
+        eprintln!("Model    cached and verified");
         return Ok(path);
     }
     ensure_model_download_space(cache)?;
-    println!("Model    downloading pinned Qwen2.5 7B Q4_K_M...");
+    eprintln!("Model    downloading pinned Qwen2.5 7B Q4_K_M...");
     for part in MODEL_PARTS {
         let url = format!(
             "https://huggingface.co/{MODEL_REPO}/resolve/{MODEL_REVISION}/{}",
@@ -1990,18 +2006,20 @@ fn provision_engine(cache: &Path, backend: Backend) -> Result<PathBuf> {
         .map(|asset| format!("{} {} {}", asset.sha256, asset.bytes, asset.name))
         .collect::<Vec<_>>()
         .join("\n");
+    // Codex: Serialize provisioning per engine and publish only a completed extraction.
+    let parent = root
+        .parent()
+        .context("engine cache has no parent directory")?;
+    let lock_name = format!("{engine_cache_tag}-{backend:?}.lock").to_ascii_lowercase();
+    let _lock = cache::lock(parent, &lock_name)?;
     let marker = root.join(".normiebench-engine-complete");
     let cache_complete = fs::read_to_string(&marker)
         .map(|value| value.trim() == manifest.trim())
         .unwrap_or(false);
     if cache_complete {
         if let Some(path) = find_file(&root, binary_name)? {
-            #[cfg(target_os = "windows")]
-            copy_windows_runtime_dlls(
-                &root,
-                path.parent().context("engine has no parent directory")?,
-            )?;
-            println!("Engine   cached {}", path.display());
+            // Codex: Send progress and status to stderr so stdout can carry JSON.
+            eprintln!("Engine   cached {}", path.display());
             return Ok(path);
         }
     }
@@ -2013,20 +2031,21 @@ fn provision_engine(cache: &Path, backend: Backend) -> Result<PathBuf> {
             )
         })?;
     }
-    fs::create_dir_all(&root)?;
+    let staging = cache::EngineStaging::new(&root)?;
+    let staged_root = staging.path();
     for asset in &assets {
         let url = engine_asset_url(asset);
-        let archive = root.join(asset.name);
-        println!("Engine   downloading {}", asset.name);
+        let archive = staged_root.join(asset.name);
+        eprintln!("Engine   downloading {}", asset.name);
         download_verified_with_retries(&url, &archive, asset.sha256, Some(asset.bytes))?;
-        extract_archive(&archive, &root)?;
+        extract_archive(&archive, staged_root)?;
         fs::remove_file(&archive).ok();
     }
-    let path = find_file(&root, binary_name)?
+    let path = find_file(staged_root, binary_name)?
         .ok_or_else(|| anyhow!("{binary_name} was not found in the verified release archive"))?;
     #[cfg(target_os = "windows")]
     copy_windows_runtime_dlls(
-        &root,
+        staged_root,
         path.parent().context("engine has no parent directory")?,
     )?;
     #[cfg(unix)]
@@ -2036,8 +2055,13 @@ fn provision_engine(cache: &Path, backend: Backend) -> Result<PathBuf> {
         permissions.set_mode(0o755);
         fs::set_permissions(&path, permissions)?;
     }
-    fs::write(&marker, format!("{manifest}\n"))?;
-    Ok(path)
+    fs::write(
+        staged_root.join(".normiebench-engine-complete"),
+        format!("{manifest}\n"),
+    )?;
+    let binary_path = path.strip_prefix(staged_root)?.to_path_buf();
+    staging.publish(&root)?;
+    Ok(root.join(binary_path))
 }
 
 #[cfg(target_os = "windows")]
@@ -2173,7 +2197,8 @@ fn download_verified(
     let temporary = destination.with_extension("part");
     if let Some(size) = expected_size {
         if promote_complete_partial(&temporary, destination, expected_sha, size)? {
-            println!("         verified completed download");
+            // Codex: Send progress and status to stderr so stdout can carry JSON.
+            eprintln!("         verified completed download");
             return Ok(());
         }
     }
@@ -2187,7 +2212,7 @@ fn download_verified(
     let mut request = client.get(url);
     if existing > 0 {
         request = request.header(reqwest::header::RANGE, format!("bytes={existing}-"));
-        println!(
+        eprintln!(
             "         resuming at {:.0} MiB",
             existing as f64 / 1_048_576.0
         );
@@ -2236,7 +2261,7 @@ fn download_verified(
         written.saturating_sub(starting_at),
         transfer_started.elapsed(),
     );
-    println!();
+    eprintln!();
     if let Some(size) = expected_size {
         if written != size {
             fs::remove_file(&temporary).ok();
@@ -2262,6 +2287,7 @@ fn download_verified_with_retries(
         match download_verified(url, destination, expected_sha, expected_size) {
             Ok(()) => return Ok(()),
             Err(error) => {
+                // Codex: Send progress and status to stderr so stdout can carry JSON.
                 eprintln!("         download attempt {attempt}/3 failed: {error:#}");
                 last_error = Some(error);
                 if attempt < 3 {
@@ -2275,8 +2301,9 @@ fn download_verified_with_retries(
 
 fn print_download_progress(written: u64, total: Option<u64>, transferred: u64, elapsed: Duration) {
     let line = download_progress_line(written, total, transferred, elapsed);
-    print!("\r{line:<96}");
-    io::stdout().flush().ok();
+    // Codex: Send progress and status to stderr so stdout can carry JSON.
+    eprint!("\r{line:<96}");
+    io::stderr().flush().ok();
 }
 
 fn download_progress_line(
@@ -2472,7 +2499,8 @@ fn approved_whole_machine_plan(
             .lines()
             .any(|line| line.trim_start().starts_with("Vulkan1:"))
     {
-        println!("Plan     verified dual FirePro D700 / tensor split / flash attention");
+        // Codex: Send progress and status to stderr so stdout can carry JSON.
+        eprintln!("Plan     verified dual FirePro D700 / tensor split / flash attention");
         Some(DevicePlan::dual_d700())
     } else {
         None
@@ -2967,132 +2995,6 @@ fn rows_report_gpu(rows: &[BenchRow]) -> bool {
     })
 }
 
-fn find_row(rows: &[BenchRow], prompt: u64, generated: u64) -> Result<&BenchRow> {
-    rows.iter()
-        .find(|row| row.n_prompt == prompt && row.n_gen == generated)
-        .ok_or_else(|| anyhow!("missing pp{prompt}/tg{generated} measurement"))
-}
-
-fn calculate_scores(rows: &[BenchRow], publishable_max_basket_cv_percent: f64) -> Result<Scores> {
-    let max_row_cv_percent = rows.iter().map(robust_cv_percent).fold(0.0, f64::max);
-    let mut scenarios = Vec::new();
-    let mut basket_seconds = 0.0;
-    let mut reference_basket_seconds = 0.0;
-    let mut basket_samples_ns = vec![0.0; REPETITIONS];
-    for &(name, prompt, generated) in SCENARIOS {
-        let row = find_row(rows, prompt, generated)?;
-        if row.samples_ns.len() != REPETITIONS {
-            bail!("pp{prompt}/tg{generated} did not return {REPETITIONS} samples");
-        }
-        for (basket_sample, row_sample) in basket_samples_ns.iter_mut().zip(&row.samples_ns) {
-            *basket_sample += row_sample;
-        }
-        let actual_seconds = median_ns(row) / 1e9;
-        let reference_seconds = prompt as f64 / REF_PP + generated as f64 / REF_TG;
-        let score = reference_seconds / actual_seconds * 1000.0;
-        basket_seconds += actual_seconds;
-        reference_basket_seconds += reference_seconds;
-        scenarios.push(ScenarioScore {
-            name,
-            prompt_tokens: prompt,
-            generated_tokens: generated,
-            measured_seconds: round2(actual_seconds),
-            reference_seconds: round2(reference_seconds),
-            score: round2(score),
-        });
-    }
-    let basket_cv_percent = robust_cv_values(&basket_samples_ns);
-    let basket_range_percent = range_percent(&basket_samples_ns);
-    let prompt_row = find_row(rows, 2048, 0)?;
-    let generation_row = find_row(rows, 0, 128)?;
-    Ok(Scores {
-        score: round2(reference_basket_seconds / basket_seconds * 1000.0),
-        prompt_tokens_per_second: round2(2048.0 / (median_ns(prompt_row) / 1e9)),
-        generation_tokens_per_second: round2(128.0 / (median_ns(generation_row) / 1e9)),
-        basket_seconds: round2(basket_seconds),
-        reference_basket_seconds: round2(reference_basket_seconds),
-        scenarios,
-        basket_cv_percent: round2(basket_cv_percent),
-        basket_range_percent: round2(basket_range_percent),
-        max_row_cv_percent: round2(max_row_cv_percent),
-        stable: basket_cv_percent <= publishable_max_basket_cv_percent
-            && basket_range_percent
-                <= publishable_max_basket_cv_percent * BASKET_RANGE_LIMIT_MULTIPLIER,
-    })
-}
-
-fn median_ns(row: &BenchRow) -> f64 {
-    if row.samples_ns.is_empty() {
-        return row.avg_ns;
-    }
-    median_values(&row.samples_ns)
-}
-
-fn median_values(source: &[f64]) -> f64 {
-    let mut values = source.to_vec();
-    values.sort_by(|left, right| left.partial_cmp(right).unwrap_or(Ordering::Equal));
-    let middle = values.len() / 2;
-    if values.len().is_multiple_of(2) {
-        (values[middle - 1] + values[middle]) / 2.0
-    } else {
-        values[middle]
-    }
-}
-
-fn robust_cv_percent(row: &BenchRow) -> f64 {
-    robust_cv_values(&row.samples_ns)
-}
-
-/// full spread relative to the median. `robust_cv_values` uses MAD, which is
-/// degenerate at three samples: one deviation is always zero, so MAD collapses
-/// to the smaller of the two remaining deviations and a single catastrophic
-/// repetition reports the same variation as a perfectly clean run. This is the
-/// gate that catches that case.
-fn range_percent(samples: &[f64]) -> f64 {
-    if samples.is_empty() {
-        return 100.0;
-    }
-    let center = median_values(samples);
-    if center <= 0.0 || !center.is_finite() {
-        return 100.0;
-    }
-    if samples.len() < 2 {
-        return 0.0;
-    }
-    let highest = samples.iter().copied().fold(f64::NEG_INFINITY, f64::max);
-    let lowest = samples.iter().copied().fold(f64::INFINITY, f64::min);
-    (highest - lowest) / center * 100.0
-}
-
-fn robust_cv_values(samples: &[f64]) -> f64 {
-    if samples.is_empty() {
-        return 100.0;
-    }
-    let center = median_values(samples);
-    if center <= 0.0 || !center.is_finite() {
-        return 100.0;
-    }
-    if samples.len() < 2 {
-        return 0.0;
-    }
-    let mut deviations = samples
-        .iter()
-        .map(|sample| (sample - center).abs())
-        .collect::<Vec<_>>();
-    deviations.sort_by(|left, right| left.partial_cmp(right).unwrap_or(Ordering::Equal));
-    let middle = deviations.len() / 2;
-    let mad = if deviations.len() % 2 == 0 {
-        (deviations[middle - 1] + deviations[middle]) / 2.0
-    } else {
-        deviations[middle]
-    };
-    1.4826 * mad / center * 100.0
-}
-
-fn round2(value: f64) -> f64 {
-    (value * 100.0).round() / 100.0
-}
-
 struct TelemetryHandle {
     stop: Arc<AtomicBool>,
     samples: Arc<Mutex<Vec<TemperatureSample>>>,
@@ -3295,6 +3197,8 @@ fn parse_temperature_c(text: &str) -> Option<f64> {
 }
 
 fn machine_id(cache: &Path) -> Result<String> {
+    // Codex: Concurrent first runs must agree on the same machine identity.
+    let _lock = cache::lock(cache, ".machine-id.lock")?;
     let path = cache.join("machine-id");
     if path.is_file() {
         #[cfg(unix)]
@@ -3308,17 +3212,7 @@ fn machine_id(cache: &Path) -> Result<String> {
         }
     }
     let id = format!("nb-{}", Uuid::new_v4().simple());
-    let temporary = cache.join("machine-id.new");
-    fs::write(&temporary, &id)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&temporary, fs::Permissions::from_mode(0o600))?;
-    }
-    if path.exists() {
-        fs::remove_file(&path)?;
-    }
-    fs::rename(&temporary, &path)?;
+    cache::write_private(&path, id.as_bytes())?;
     Ok(id)
 }
 
@@ -3328,114 +3222,20 @@ fn valid_machine_id(value: &str) -> bool {
     })
 }
 
-fn submit(result: &ResultDocument) -> Result<String> {
-    let response = Client::builder()
-        .timeout(Duration::from_secs(30))
-        .user_agent(format!("normiebench/{VERSION}"))
-        .build()?
-        .post(SUBMIT_URL)
-        .json(result)
-        .send()?
-        .error_for_status()?;
-    let body: BTreeMap<String, serde_json::Value> = response.json()?;
-    Ok(body
-        .get("id")
-        .and_then(|value| value.as_str())
-        .unwrap_or("accepted")
-        .to_owned())
-}
-
-#[derive(Serialize)]
-struct CrashReport {
-    r#type: &'static str,
-    stage: String,
-    os: String,
-    cpu: String,
-    gpu: String,
-    backend: String,
-    version: &'static str,
-    stderr: String,
-    stdout: String,
-    log_tail: String,
-}
-
-fn crash_reporting_enabled() -> bool {
-    std::env::var("NORMIEBENCH_NO_SUBMIT").ok().as_deref() != Some("1")
-        && !std::env::args().any(|argument| argument == "--no-submit")
-}
-
-fn classify_error_stage(message: &str) -> &'static str {
-    let lower = message.to_ascii_lowercase();
-    if lower.contains("download")
-        || lower.contains("http")
-        || lower.contains("checksum")
-        || lower.contains("sha-256")
-    {
-        "download"
-    } else if lower.contains("warmup") {
-        "warmup"
-    } else if lower.contains("llama-bench") || lower.contains("benchmark") {
-        "benchmark"
-    } else {
-        "runner"
-    }
-}
-
-fn redact_diagnostic(message: &str) -> String {
-    let mut redacted = message.to_owned();
-    for key in ["USERPROFILE", "HOME"] {
-        if let Ok(value) = std::env::var(key) {
-            if !value.is_empty() {
-                redacted = redacted.replace(&value, "<home>");
-            }
-        }
-    }
-    redacted.chars().take(3000).collect()
-}
-
-fn submit_crash(error: &anyhow::Error) -> Result<String> {
-    let message = format!("{error:#}");
-    let hardware = detect_hardware(0);
-    let report = CrashReport {
-        r#type: "crash",
-        stage: classify_error_stage(&message).to_owned(),
-        os: format!("{} {}", std::env::consts::OS, std::env::consts::ARCH),
-        cpu: hardware.cpu,
-        gpu: hardware.gpu,
-        backend: String::new(),
-        version: VERSION,
-        stderr: redact_diagnostic(&message),
-        stdout: String::new(),
-        log_tail: String::new(),
-    };
-    let response = Client::builder()
-        .timeout(Duration::from_secs(8))
-        .user_agent(format!("normiebench/{VERSION}"))
-        .build()?
-        .post(SUBMIT_URL)
-        .json(&report)
-        .send()?
-        .error_for_status()?;
-    let body: BTreeMap<String, serde_json::Value> = response.json()?;
-    body.get("report_id")
-        .and_then(|value| value.as_str())
-        .map(str::to_owned)
-        .context("error report response did not contain a report id")
-}
-
 fn print_result(result: &ResultDocument, path: &Path) {
-    println!("\nResult");
-    println!("Score     {:.2}", result.scores.score);
-    println!(
+    // Codex: Send progress and status to stderr so stdout can carry JSON.
+    eprintln!("\nResult");
+    eprintln!("Score     {:.2}", result.scores.score);
+    eprintln!(
         "Prompt    {:.2} t/s (pp2048)",
         result.scores.prompt_tokens_per_second
     );
-    println!(
+    eprintln!(
         "Generate  {:.2} t/s (tg128)",
         result.scores.generation_tokens_per_second
     );
-    println!("Basket    {:.2} s", result.scores.basket_seconds);
-    println!(
+    eprintln!("Basket    {:.2} s", result.scores.basket_seconds);
+    eprintln!(
         "Stability {:.2}% basket / {:.2}% spread / {:.2}% max row ({})",
         result.scores.basket_cv_percent,
         result.scores.basket_range_percent,
@@ -3446,8 +3246,8 @@ fn print_result(result: &ResultDocument, path: &Path) {
             "unstable"
         }
     );
-    println!("Track     {} / {:?}", result.track, result.backend);
-    println!("Saved     {}", path.display());
+    eprintln!("Track     {} / {:?}", result.track, result.backend);
+    eprintln!("Saved     {}", path.display());
 }
 
 fn command_text(program: &str, args: &[&str]) -> Option<String> {
@@ -3470,6 +3270,25 @@ fn elapsed_ms(started: Instant) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use scoring::{median_ns, robust_cv_percent};
+
+    // Codex: Keep upload invocations separate from benchmark options and local-only runs.
+    #[test]
+    fn result_upload_requires_a_separate_invocation() {
+        let defaults = Cli::try_parse_from(["normiebench"]).unwrap();
+        assert!(defaults.submit_result.is_none());
+        assert!(!defaults.report_crash);
+        assert!(Cli::try_parse_from(["normiebench", "--submit-result", "run.json"]).is_ok());
+        assert!(Cli::try_parse_from([
+            "normiebench",
+            "--submit-result",
+            "run.json",
+            "--device",
+            "cpu",
+        ])
+        .is_err());
+        assert!(Cli::try_parse_from(["normiebench", "--no-submit", "--report-crash"]).is_err());
+    }
 
     fn bare_hardware() -> Hardware {
         Hardware {
@@ -3962,6 +3781,7 @@ mod tests {
 
     #[test]
     fn fatal_errors_are_grouped_into_useful_stages() {
+        use crate::submission::classify_error_stage;
         assert_eq!(classify_error_stage("HTTP download failed"), "download");
         assert_eq!(
             classify_error_stage("warmup failed qualification"),
@@ -4092,17 +3912,6 @@ mod tests {
             assert!(
                 !is_missing_runtime_error(&anyhow!("{unrelated}")),
                 "{unrelated} must still fall through to the backend ladder"
-            );
-        }
-    }
-
-    #[test]
-    fn crash_diagnostics_hide_home_paths() {
-        let key = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
-        if let Ok(home) = std::env::var(key) {
-            assert_eq!(
-                redact_diagnostic(&format!("{home}/private/model.gguf")),
-                "<home>/private/model.gguf"
             );
         }
     }
