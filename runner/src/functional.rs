@@ -32,18 +32,19 @@ pub fn run(port: u16) -> Result<()> {
 
     let start = Instant::now();
     let reply = post("completion", json!({
-        "prompt": prompt, "temperature": 0, "seed": 42, "n_predict": 128,
+        "prompt": prompt, "temperature": 0, "seed": 42, "n_predict": 1024,
         "cache_prompt": false, "stream": false
     }))?;
     let elapsed = start.elapsed().as_secs_f64();
     let answer = reply["content"].as_str().ok_or_else(|| anyhow::anyhow!("Missing content"))?;
-    let parsed = serde_json::from_str::<Value>(answer).unwrap_or(Value::Null);
+    let final_line = answer.trim().trim_end_matches("```").trim_end().lines().last().unwrap_or("");
+    let parsed = serde_json::from_str::<Value>(final_line).unwrap_or(Value::Null);
     let passed = ["kWh", "USD"].iter().all(|&key| {
         parsed[key].as_f64() == profile["expected"][key].as_f64()
     });
     let report = json!({
         "publication": "local-only", "test": profile, "prompt_ids": prompt,
-        "model": reply["model"], "answer": answer, "passed": passed,
+        "model": reply["model"], "answer": answer, "result": parsed, "passed": passed,
         "elapsed_seconds": elapsed, "timings": reply["timings"]
     });
     println!("{}", serde_json::to_string_pretty(&report)?);

@@ -2,6 +2,8 @@
 
 ## 2026-12-27 — Local Qwen2.5 answer check
 
+The initial JSON-only prompt failed on HAL. Guided v2 splits the rate by decimal place and allows 1,024 tokens for calculations. HAL returned 234 kWh and $27.71. The report preserves the full response and its parsed final line.
+
 Added a standalone --functional PORT mode with a fixed energy question, token verification, greedy generation and answer validation. Tested against llama-server on HAL and checked correct and malformed replies with a loopback fixture.
 
 ## 2026-12-11
