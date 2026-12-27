@@ -20,6 +20,7 @@ use uuid::Uuid;
 
 // Codex: Keep cache, scoring, and submission logic separate from benchmark orchestration.
 mod cache;
+mod functional;
 mod scoring;
 mod submission;
 
@@ -77,6 +78,10 @@ const MODEL_PARTS: &[ModelPart] = &[
 #[derive(Parser, Debug)]
 #[command(version, about = "A quick, reproducible local LLM benchmark")]
 struct Cli {
+    /// Run the local Qwen2.5 answer check against a llama-server port.
+    #[arg(long, value_name = "PORT", exclusive = true)]
+    functional: Option<u16>,
+
     /// compute device policy. Auto prefers a usable GPU and falls back to CPU.
     #[arg(long, value_enum, default_value_t = DevicePolicy::Auto)]
     device: DevicePolicy,
@@ -434,6 +439,9 @@ fn main() {
 }
 
 fn run(cli: &Cli) -> Result<()> {
+    if let Some(port) = cli.functional {
+        return functional::run(port);
+    }
     // Codex: Upload only the reviewed file, without starting another benchmark.
     if let Some(path) = &cli.submit_result {
         return submission::submit_saved(path);

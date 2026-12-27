@@ -1,5 +1,9 @@
 # Development history
 
+## 2026-12-27 — Local Qwen2.5 answer check
+
+Added a standalone --functional PORT mode with a fixed energy question, token verification, greedy generation and answer validation. Tested against llama-server on HAL and checked correct and malformed replies with a loopback fixture.
+
 ## 2026-12-11
 
 <!-- Codex: Record the Rust runner changes and the reason for each group. -->
