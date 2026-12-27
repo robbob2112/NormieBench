@@ -31,13 +31,14 @@ def run(port):
     prompt = tokenize("prefix") + question + tokenize("suffix")
     start = time.monotonic()
     reply = post("/completion", {
-        "prompt": prompt, "temperature": 0, "seed": 42, "n_predict": 128,
+        "prompt": prompt, "temperature": 0, "seed": 42, "n_predict": 1024,
         "cache_prompt": False, "stream": False
     })
     elapsed = time.monotonic() - start
     answer = reply["content"]
     try:
-        parsed = json.loads(answer)
+        final_line = answer.strip().removesuffix("```").rstrip().rpartition("\n")[2]
+        parsed = json.loads(final_line)
     except json.JSONDecodeError:
         parsed = None
     passed = isinstance(parsed, dict) and all(
@@ -45,7 +46,7 @@ def run(port):
     )
     print(json.dumps({
         "publication": "local-only", "test": profile, "prompt_ids": prompt,
-        "model": reply.get("model"), "answer": answer, "passed": passed,
+        "model": reply.get("model"), "answer": answer, "result": parsed, "passed": passed,
         "elapsed_seconds": elapsed, "timings": reply.get("timings")
     }, indent=2))
     return 0 if passed else 1

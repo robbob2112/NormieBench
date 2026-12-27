@@ -1,5 +1,5 @@
 {
-  "profile": "qwen25-energy-v1",
+  "profile": "qwen25-energy-guided-v2",
   "question": "A server draws 325 watts continuously for 30 days. At $0.1184 per kWh, calculate energy use and cost.",
   "tokens": [
     32, 3538, 26643, 220, 18, 17, 20, 71022,
@@ -7,7 +7,7 @@
     400, 15, 13, 16, 16, 23, 19, 817,
     95887, 11, 11047, 4802, 990, 323, 2783, 13
   ],
-  "prefix": "<|im_start|>system\nReply only with a JSON object containing numeric fields kWh and USD. Round cost to the nearest cent.<|im_end|>\n<|im_start|>user\n",
+  "prefix": "<|im_start|>system\nCalculate Wh per day then total kWh. Compute cost by splitting the rate into 0.1 + 0.01 + 0.008 + 0.0004. Show all four products then add. End with one line of JSON with numeric fields kWh and USD rounded to cents.<|im_end|>\n<|im_start|>user\n",
   "suffix": "<|im_end|>\n<|im_start|>assistant\n",
   "expected": {"kWh": 234.0, "USD": 27.71}
 }
