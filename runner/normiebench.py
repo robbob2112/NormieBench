@@ -415,6 +415,7 @@ def main():
         del sys.argv[1]
         return reference_main()
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--functional", type=int, metavar="PORT", help="Run the standalone local Qwen2.5 check")
     parser.add_argument("--engine", type=Path)
     model = parser.add_mutually_exclusive_group()
     model.add_argument("--model", type=Path)
@@ -439,6 +440,18 @@ def main():
     parser.add_argument("--preview", action="store_true")
     parser.add_argument("--approved-plan", help="SHA-256 of a previously reviewed plan")
     settings = parser.parse_args()
+    if settings.functional is not None:
+        import functional
+        import http.client
+
+        if len(sys.argv) != (2 if "=" in sys.argv[1] else 3):
+            parser.error("--functional must be used alone")
+        if not 1 <= settings.functional <= 65535:
+            parser.error("Choose a port from 1 to 65535")
+        try:
+            return functional.run(settings.functional)
+        except (OSError, ValueError, RuntimeError, KeyError, http.client.HTTPException) as error:
+            parser.error(str(error))
     if settings.list_models or settings.installed_model:
         inventory = installed(settings.models_dir)
         if settings.list_models:

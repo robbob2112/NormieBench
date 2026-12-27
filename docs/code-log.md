@@ -1,5 +1,9 @@
 # Development history
 
+## 2026-12-27 — Local Qwen2.5 answer check
+
+Added a standalone --functional PORT mode with a fixed energy question, token verification, greedy generation and answer validation. Tested against llama-server on HAL and checked correct and malformed replies with a loopback fixture.
+
 ## 2026-12-06
 
 - Added Robert B, the date, and version 1.0 to the Python runner remarks. The benchmark protocol version is unchanged.
